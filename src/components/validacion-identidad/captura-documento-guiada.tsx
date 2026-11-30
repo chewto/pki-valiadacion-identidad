@@ -71,7 +71,6 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
     videoSize.height > 0
       ? videoSize.height
       : (videoRef.current?.videoHeight ?? 0);
-  const boxes = guide?.containerBoxes ?? [];
   const fit = guide?.fit ?? NO_FIT;
   const fitVisible = isRunning && fit.state !== "unknown";
   const fitLabel =
@@ -167,22 +166,6 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
                 <span style={dimBands.left} />
                 <span style={dimBands.right} />
               </div>
-              {boxes.map((box, index) =>
-                videoWidth > 0 && videoHeight > 0 ? (
-                  <div
-                    key={`${box.label}-${index}`}
-                    className={`document-guide-box${
-                      guide?.code === "ready" ? " is-ready" : ""
-                    }`}
-                    style={{
-                      left: `${(box.box.x1 / videoWidth) * 100}%`,
-                      top: `${(box.box.y1 / videoHeight) * 100}%`,
-                      width: `${((box.box.x2 - box.box.x1) / videoWidth) * 100}%`,
-                      height: `${((box.box.y2 - box.box.y1) / videoHeight) * 100}%`,
-                    }}
-                  />
-                ) : null
-              )}
               <div className={targetClassName} style={targetStyle} />
               {fitVisible && (
                 <div

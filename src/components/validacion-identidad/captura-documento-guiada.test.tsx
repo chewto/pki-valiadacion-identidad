@@ -64,7 +64,12 @@ const runGuideMocks = () => {
     missing: [],
     detectedLabels: ["NOMBRES"],
     fit: alignedFit(),
-    containerBoxes: [],
+    containerBoxes: [
+      {
+        label: "CEDULA_CIUDADANIA_FRONTAL",
+        box: { x1: 10, y1: 10, x2: 200, y2: 120 },
+      },
+    ],
   };
   mocks.guide.checklist = [
     {
@@ -217,6 +222,23 @@ describe("CapturaDocumentoGuiada", () => {
     expect(
       screen.getByRole("button", { name: "Reintentar" })
     ).toBeTruthy();
+  });
+
+  it("no dibuja recuadros que sigan al documento, solo la guía fija", () => {
+    runGuideMocks();
+
+    const full = renderGuide();
+    expect(full.container.querySelector(".document-guide-target")).toBeTruthy();
+    expect(full.container.querySelector(".document-guide-box")).toBeNull();
+    full.unmount();
+
+    const detectionOnly = renderGuide({ detectionOnly: true });
+    expect(
+      detectionOnly.container.querySelector(".document-guide-target")
+    ).toBeTruthy();
+    expect(
+      detectionOnly.container.querySelector(".document-guide-box")
+    ).toBeNull();
   });
 
   it("atenúa el fondo con una capa propia en lugar de una sombra gigante", () => {
