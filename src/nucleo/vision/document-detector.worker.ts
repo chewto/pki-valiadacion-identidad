@@ -23,6 +23,28 @@ let labels: readonly string[] = [];
 let inputSize = 640;
 let provider = "wasm";
 
+// Se reutilizan entre frames para no asignar canvas, contexto ni buffers de
+// varios megabytes en cada inferencia (presión de GC en móviles).
+let frameCanvas: OffscreenCanvas | null = null;
+let frameContext: OffscreenCanvasRenderingContext2D | null = null;
+let frameCanvasSize = 0;
+let tensorBuffer: Float32Array | null = null;
+
+const getFrameContext = (
+  size: number
+): OffscreenCanvasRenderingContext2D | null => {
+  if (frameCanvasSize !== size) {
+    frameCanvas = new OffscreenCanvas(size, size);
+    frameContext = frameCanvas.getContext("2d", {
+      willReadFrequently: true,
+    });
+    frameCanvasSize = size;
+    tensorBuffer = new Float32Array(3 * size * size);
+  }
+
+  return frameContext;
+};
+
 const postError = (message: string, frameId?: number) => {
   scope.postMessage({
     type: "error",
@@ -38,24 +60,46 @@ const initSession = async (
   inputSize = message.inputSize;
 
   ort.env.wasm.wasmPaths = message.wasmPaths;
-  ort.env.wasm.numThreads = 1;
+  // Los hilos de WASM solo funcionan con cross-origin isolation. Se limitan a
+  // 2 para no saturar la CPU que necesita la captura/composición del video.
+  const isolated =
+    (self as unknown as { crossOriginIsolated?: boolean })
+      .crossOriginIsolated === true;
+  const hardwareConcurrency =
+    typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 1 : 1;
+  ort.env.wasm.numThreads = isolated
+    ? Math.max(1, Math.min(2, hardwareConcurrency))
+    : 1;
   ort.env.wasm.simd = true;
 
-  try {
-    session = await ort.InferenceSession.create(message.modelBytes, {
-      executionProviders: ["webgpu", "wasm"],
-      graphOptimizationLevel: "all",
-    });
-    provider =
-      typeof navigator !== "undefined" && "gpu" in navigator
-        ? "webgpu"
-        : "wasm";
-  } catch {
-    session = await ort.InferenceSession.create(message.modelBytes, {
-      executionProviders: ["wasm"],
-      graphOptimizationLevel: "all",
-    });
-    provider = "wasm";
+  const preference = message.provider;
+  const candidates: string[][] =
+    preference === "wasm"
+      ? [["wasm"]]
+      : preference === "webgpu"
+        ? [["webgpu"], ["wasm"]]
+        : [["webgpu", "wasm"], ["wasm"]];
+
+  let lastError: unknown = null;
+  for (const executionProviders of candidates) {
+    try {
+      session = await ort.InferenceSession.create(message.modelBytes, {
+        executionProviders,
+        graphOptimizationLevel: "all",
+      });
+      provider = executionProviders[0];
+      lastError = null;
+      break;
+    } catch (error) {
+      lastError = error;
+      session = null;
+    }
+  }
+
+  if (!session) {
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("No se pudo crear la sesión de ONNX Runtime.");
   }
 
   inputName = session.inputNames[0] ?? "images";
@@ -82,8 +126,7 @@ const runFrame = async (
       inputSize
     );
 
-    const canvas = new OffscreenCanvas(inputSize, inputSize);
-    const context = canvas.getContext("2d", { willReadFrequently: true });
+    const context = getFrameContext(inputSize);
 
     if (!context) {
       throw new Error("No se pudo crear el contexto 2D del canvas.");
@@ -100,7 +143,11 @@ const runFrame = async (
     );
 
     const imageData = context.getImageData(0, 0, inputSize, inputSize);
-    const tensorData = rgbaToNchwTensor(imageData.data, inputSize);
+    const tensorData = rgbaToNchwTensor(
+      imageData.data,
+      inputSize,
+      tensorBuffer ?? undefined
+    );
     const tensor = new ort.Tensor("float32", tensorData, [
       1,
       3,
@@ -168,5 +215,9 @@ scope.onmessage = (event) => {
 
   if (message.type === "dispose") {
     session = null;
+    frameCanvas = null;
+    frameContext = null;
+    frameCanvasSize = 0;
+    tensorBuffer = null;
   }
 };

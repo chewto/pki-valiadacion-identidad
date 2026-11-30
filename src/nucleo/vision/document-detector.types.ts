@@ -8,12 +8,21 @@ export interface DetectorWasmPaths {
   wasm?: string;
 }
 
+/**
+ * Preferencia de ejecución para ONNX Runtime.
+ * - `auto`: intenta WebGPU y cae a WASM.
+ * - `webgpu`: intenta WebGPU y cae a WASM si no está disponible.
+ * - `wasm`: fuerza WASM (útil para comparar fluidez en móviles).
+ */
+export type DetectorProviderPreference = "auto" | "webgpu" | "wasm";
+
 export interface DetectorInitMessage {
   type: "init";
   modelBytes: ArrayBuffer;
   labels: readonly string[];
   inputSize: number;
   wasmPaths: DetectorWasmPaths;
+  provider: DetectorProviderPreference;
 }
 
 export interface DetectorFrameMessage {

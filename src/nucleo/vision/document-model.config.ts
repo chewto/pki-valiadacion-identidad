@@ -1,3 +1,4 @@
+import type { DetectorProviderPreference } from "./document-detector.types";
 import { normalizeScaleTolerance } from "./document-fit";
 
 export type DocumentCountry = "COL" | "HND";
@@ -25,10 +26,28 @@ export interface GuideThresholds {
   maxGlareRatio: number;
   minSharpness: number;
   stableMs: number;
+  /** Espera mínima entre inferencias (ciclo de trabajo acotado). */
   inferenceIntervalMs: number;
+  /** Espera máxima cuando la inferencia ya es lenta por sí sola. */
+  maxInferenceIntervalMs: number;
 }
 
 const envBaseUrl = import.meta.env.VITE_DOCUMENT_MODEL_BASE_URL;
+
+const normalizeProvider = (
+  raw?: string
+): DetectorProviderPreference => {
+  const value = raw?.trim().toLowerCase();
+  return value === "webgpu" || value === "wasm" ? value : "auto";
+};
+
+/**
+ * Preferencia de ejecución de ONNX Runtime. `auto` intenta WebGPU y cae a
+ * WASM. En dispositivos donde WebGPU compite con el compositor del video se
+ * puede forzar `wasm` con `VITE_DOCUMENT_MODEL_PROVIDER=wasm`.
+ */
+export const DOCUMENT_MODEL_PROVIDER: DetectorProviderPreference =
+  normalizeProvider(import.meta.env.VITE_DOCUMENT_MODEL_PROVIDER);
 
 export const DEFAULT_DOCUMENT_MODEL_BASE_URL =
   "https://huggingface.co/chuito1503/noaexport-modelos/resolve/main";
@@ -148,7 +167,8 @@ export const GUIDE_THRESHOLDS: GuideThresholds = {
   maxGlareRatio: 0.04,
   minSharpness: 40,
   stableMs: 1200,
-  inferenceIntervalMs: 850,
+  inferenceIntervalMs: 900,
+  maxInferenceIntervalMs: 1600,
 };
 
 /**

@@ -59,6 +59,7 @@ VITE_DOCUMENT_GUIDE_ENABLED=true
 VITE_DOCUMENT_GUIDE_SCALE_TOLERANCE=0.12
 VITE_DOCUMENT_MODEL_BASE_URL=https://huggingface.co/chuito1503/noaexport-modelos/resolve/main
 VITE_DOCUMENT_MODEL_VERIFY_HASH=true
+VITE_DOCUMENT_MODEL_PROVIDER=auto
 ```
 
 - `VITE_DOCUMENT_GUIDE_ENABLED`: activa la guía. También se puede forzar con
@@ -71,6 +72,10 @@ VITE_DOCUMENT_MODEL_VERIFY_HASH=true
 - `VITE_DOCUMENT_MODEL_VERIFY_HASH`: valida el SHA-256 del modelo contra el
   manifiesto o contra los hashes de respaldo. Desactívalo solo si cambias de
   modelo/CDN y actualizas los hashes.
+- `VITE_DOCUMENT_MODEL_PROVIDER`: `auto` (intenta WebGPU y cae a WASM),
+  `webgpu` o `wasm`. En dispositivos donde la inferencia con WebGPU compite con
+  el compositor del video y el preview se entrecorta, prueba `wasm`: el motor
+  reporta el proveedor y los `ms/frame` en la meta del modo diagnóstico.
 
 ### Funcionamiento
 
@@ -92,7 +97,10 @@ VITE_DOCUMENT_MODEL_VERIFY_HASH=true
 5. La captura se dispara automáticamente, en segundo plano, en cuanto el
    documento está estable y alineado al recuadro (tamaño y encuadre correctos).
    No se espera a que el modelo reconozca todos los campos: esos datos los lee y
-   valida el backend. No hay botón manual en el proceso real.
+   valida el backend. No hay botón manual en el proceso real. La inferencia usa
+   un snapshot reducido al tamaño de entrada del modelo y se espacia de forma
+   adaptativa (mín. ~900 ms, máx. ~1.6 s) para no competir con el compositor del
+   video. La foto enviada al backend se captura del video a resolución completa.
 6. La imagen capturada sigue el flujo existente de OCR, detección y validación,
    pero no se muestra en pantalla.
 7. Los datos de OCR/MRZ se guardan para la validación, pero no se muestran ni se
@@ -100,7 +108,12 @@ VITE_DOCUMENT_MODEL_VERIFY_HASH=true
 8. Si el modelo, el CDN o la cámara fallan, se bloquea el paso con un mensaje y
    la opción de reintentar; no hay captura alternativa.
 9. El modelo se ejecuta en un Web Worker con `onnxruntime-web` (WebGPU si está
-   disponible; si no, WASM) y se cachea para las siguientes validaciones.
+   disponible; si no, WASM) y se cachea para las siguientes validaciones. El
+   proveedor se puede forzar con `VITE_DOCUMENT_MODEL_PROVIDER`.
+10. Al agotar los intentos de un documento, la validación avanza sin volver a
+    montar la cámara: el video se apaga en la captura y durante la transición
+    solo se muestra el feedback y un aviso de “continuando”. El paso siguiente
+    de captura (p. ej. el reverso) sí abre su propia cámara.
 
 Ruta de diagnóstico sin backend: `/#/test/documento-vision` (permite elegir país,
 documento y lado, y probar cámara, modelo y detecciones). Esta página conserva el

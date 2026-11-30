@@ -41,6 +41,25 @@ describe("document-preprocess", () => {
     expect(tensor[5]).toBe(1);
   });
 
+  it("reutiliza el buffer de salida cuando tiene el tamaño correcto", () => {
+    const pixels = new Uint8ClampedArray([
+      255, 0, 0, 255,
+      0, 255, 0, 255,
+      0, 0, 255, 255,
+      255, 255, 255, 255,
+    ]);
+    const reused = new Float32Array(12);
+    const tensor = rgbaToNchwTensor(pixels, 2, reused);
+
+    expect(tensor).toBe(reused);
+    expect(tensor[0]).toBe(1);
+    expect(tensor[5]).toBe(1);
+
+    const wrongSize = rgbaToNchwTensor(pixels, 2, new Float32Array(3));
+    expect(wrongSize).not.toBe(reused);
+    expect(wrongSize).toHaveLength(12);
+  });
+
   it("deshace el letterbox y recorta a los límites de la imagen", () => {
     const transform = computeLetterbox(1920, 1080, 640);
     const box = letterboxBoxToSource(

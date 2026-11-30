@@ -1,6 +1,7 @@
 import type { FrameQuality } from "./document-guide";
 import type { DocumentDetection } from "./document-postprocess";
 import type {
+  DetectorProviderPreference,
   DetectorRequest,
   DetectorResponse,
   DetectorWasmPaths,
@@ -19,6 +20,7 @@ export interface DetectorInitOptions {
   labels: readonly string[];
   inputSize: number;
   wasmPaths: DetectorWasmPaths;
+  provider?: DetectorProviderPreference;
 }
 
 interface PendingFrame {
@@ -83,6 +85,7 @@ export class DocumentDetectorClient {
         labels: options.labels,
         inputSize: options.inputSize,
         wasmPaths: options.wasmPaths,
+        provider: options.provider ?? "auto",
       };
 
       this.worker?.postMessage(message, [options.modelBytes]);

@@ -77,7 +77,12 @@ const buildStore = () =>
   });
 
 const renderFormulario = (
-  options: { preview?: string; nextStep?: () => void } = {}
+  options: {
+    preview?: string;
+    nextStep?: () => void;
+    tries?: number;
+    detectionTries?: number;
+  } = {}
 ) =>
   render(
     <Provider store={buildStore()}>
@@ -89,8 +94,8 @@ const renderFormulario = (
         setContinuarBoton={vi.fn()}
         ladoDocumento="anverso"
         useModel
-        tries={5}
-        detectionTries={3}
+        tries={options.tries ?? 5}
+        detectionTries={options.detectionTries ?? 3}
         attendance=""
         setMainCounter={vi.fn()}
         nextStep={options.nextStep ?? vi.fn()}
@@ -107,13 +112,16 @@ const fileInputFrom = (container: HTMLElement) => {
 
 const mockDocumentRequests = (
   firstValidation: Deferred<never>,
-  secondValidation: Deferred<never>
+  secondValidation: Deferred<never>,
+  detection?: () => Promise<unknown>
 ) => {
   let validationCalls = 0;
 
   apiPost.mockImplementation((url: string) => {
     if (url.includes("/document/detection")) {
-      return Promise.resolve({ data: { documentoValido: true } });
+      return detection
+        ? detection()
+        : Promise.resolve({ data: { documentoValido: true } });
     }
     if (url.includes("/document/front")) {
       validationCalls += 1;
@@ -226,15 +234,15 @@ describe("FormularioDocumento - progreso al reintentar", () => {
   it("vuelve a mostrar los pasos en curso al reintentar tras un error", async () => {
     const firstValidation = createDeferred<never>();
     const secondValidation = createDeferred<never>();
-    const requests = mockDocumentRequests(firstValidation, secondValidation);
-
-    let ocrGate: Deferred<unknown> | null = null;
-    axiosPost.mockImplementation((url: string) => {
-      if (ocrGate && url.includes("/ocr")) {
-        return ocrGate.promise;
-      }
-      return Promise.resolve({ data: {} });
-    });
+    let detectionGate: Deferred<unknown> | null = null;
+    const requests = mockDocumentRequests(
+      firstValidation,
+      secondValidation,
+      () =>
+        detectionGate
+          ? detectionGate.promise
+          : Promise.resolve({ data: { documentoValido: true } })
+    );
 
     const { container } = renderFormulario();
     fireEvent.change(fileInputFrom(container), {
@@ -253,14 +261,16 @@ describe("FormularioDocumento - progreso al reintentar", () => {
       name: "Reintentar",
     });
 
-    // Bloquea el OCR del segundo intento para comprobar que los pasos
-    // anteriores vuelven a "en curso" en lugar de conservar checks viejos.
-    const retryOcr = createDeferred<unknown>();
-    ocrGate = retryOcr;
+    // Bloquea la detección del segundo intento para comprobar que los pasos
+    // vuelven a quedar en curso y no conservan los checks del intento previo.
+    detectionGate = createDeferred<unknown>();
 
     fireEvent.click(retryButton);
 
-    expect(await screen.findByLabelText("Alineando documento")).toBeTruthy();
+    // El OCR ya no es una petición aparte: se completa al instante y la
+    // detección queda pendiente.
+    expect(await screen.findByLabelText("Alineación completada")).toBeTruthy();
+    expect(screen.getByText("Alineando documento")).toBeTruthy();
     expect(
       screen.getByLabelText("Identificando tipo de documento")
     ).toBeTruthy();
@@ -272,8 +282,8 @@ describe("FormularioDocumento - progreso al reintentar", () => {
       screen.queryByText(/No pudimos verificar el documento/)
     ).toBeNull();
 
-    retryOcr.resolve({ data: {} });
-    ocrGate = null;
+    detectionGate.resolve({ data: { documentoValido: true } });
+    detectionGate = null;
 
     await waitFor(() => expect(requests.getValidationCalls()).toBe(2));
     secondValidation.reject(new Error("fallo simulado de red"));
@@ -286,15 +296,15 @@ describe("FormularioDocumento - progreso al reintentar", () => {
   it("reinicia el progreso al volver a capturar y subir otro archivo", async () => {
     const firstValidation = createDeferred<never>();
     const secondValidation = createDeferred<never>();
-    const requests = mockDocumentRequests(firstValidation, secondValidation);
-
-    let ocrGate: Deferred<unknown> | null = null;
-    axiosPost.mockImplementation((url: string) => {
-      if (ocrGate && url.includes("/ocr")) {
-        return ocrGate.promise;
-      }
-      return Promise.resolve({ data: {} });
-    });
+    let detectionGate: Deferred<unknown> | null = null;
+    const requests = mockDocumentRequests(
+      firstValidation,
+      secondValidation,
+      () =>
+        detectionGate
+          ? detectionGate.promise
+          : Promise.resolve({ data: { documentoValido: true } })
+    );
 
     const { container } = renderFormulario();
     fireEvent.change(fileInputFrom(container), {
@@ -313,22 +323,22 @@ describe("FormularioDocumento - progreso al reintentar", () => {
       name: "Volver a capturar documento",
     });
 
-    const retryOcr = createDeferred<unknown>();
-    ocrGate = retryOcr;
+    detectionGate = createDeferred<unknown>();
 
     fireEvent.click(recaptureButton);
     fireEvent.change(fileInputFrom(container), {
       target: { files: [createFile()] },
     });
 
-    expect(await screen.findByLabelText("Alineando documento")).toBeTruthy();
+    expect(await screen.findByLabelText("Alineación completada")).toBeTruthy();
+    expect(screen.getByText("Alineando documento")).toBeTruthy();
     expect(
       screen.getByLabelText("Identificando tipo de documento")
     ).toBeTruthy();
     expect(screen.getByLabelText("Procesando documento")).toBeTruthy();
 
-    retryOcr.resolve({ data: {} });
-    ocrGate = null;
+    detectionGate.resolve({ data: { documentoValido: true } });
+    detectionGate = null;
 
     await waitFor(() => expect(requests.getValidationCalls()).toBe(2));
     secondValidation.reject(new Error("fallo simulado de red"));
@@ -572,6 +582,94 @@ describe("FormularioDocumento - guía obligatoria", () => {
 
     await waitFor(() => expect(nextStep).toHaveBeenCalledTimes(1), {
       timeout: 2500,
+    });
+  });
+
+  it("no vuelve a montar la cámara cuando se agotan los intentos", async () => {
+    const nextStep = vi.fn();
+
+    apiPost.mockImplementation((url: string) => {
+      if (url.includes("/document/detection")) {
+        return Promise.resolve({ data: { documentoValido: true } });
+      }
+      if (url.includes("/document/front")) {
+        return Promise.resolve({
+          data: { ...guidedValidationResponse, validSide: false },
+        });
+      }
+      return Promise.reject(new Error(`URL inesperada: ${url}`));
+    });
+
+    renderFormulario({ nextStep, tries: 1 });
+
+    fireEvent.click(screen.getByRole("button", { name: "captura-test" }));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("captura-guiada")).toBeNull()
+    );
+    expect(screen.getByText(/Se agotaron los intentos/)).toBeTruthy();
+    expect(screen.getByText("No pudimos validar el documento.")).toBeTruthy();
+    expect(nextStep).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(nextStep).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+    expect(screen.queryByTestId("captura-guiada")).toBeNull();
+  });
+
+  it("mantiene la captura disponible mientras queden intentos", async () => {
+    const nextStep = vi.fn();
+
+    apiPost.mockImplementation((url: string) => {
+      if (url.includes("/document/detection")) {
+        return Promise.resolve({ data: { documentoValido: true } });
+      }
+      if (url.includes("/document/front")) {
+        return Promise.resolve({
+          data: { ...guidedValidationResponse, validSide: false },
+        });
+      }
+      return Promise.reject(new Error(`URL inesperada: ${url}`));
+    });
+
+    renderFormulario({ nextStep, tries: 3 });
+
+    fireEvent.click(screen.getByRole("button", { name: "captura-test" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("No pudimos validar el documento.")
+      ).toBeTruthy()
+    );
+    expect(screen.getByTestId("captura-guiada")).toBeTruthy();
+    expect(screen.queryByText(/Se agotaron los intentos/)).toBeNull();
+    expect(nextStep).not.toHaveBeenCalled();
+  });
+
+  it("oculta la captura mientras avanza automáticamente tras una lectura válida", async () => {
+    const nextStep = vi.fn();
+
+    apiPost.mockImplementation((url: string) => {
+      if (url.includes("/document/detection")) {
+        return Promise.resolve({ data: { documentoValido: true } });
+      }
+      if (url.includes("/document/front")) {
+        return Promise.resolve({ data: guidedValidationResponse });
+      }
+      return Promise.reject(new Error(`URL inesperada: ${url}`));
+    });
+
+    renderFormulario({ nextStep });
+
+    fireEvent.click(screen.getByRole("button", { name: "captura-test" }));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("captura-guiada")).toBeNull()
+    );
+    expect(screen.getByText(/Documento procesado\. Continuando/)).toBeTruthy();
+
+    await waitFor(() => expect(nextStep).toHaveBeenCalledTimes(1), {
+      timeout: 1500,
     });
   });
 });

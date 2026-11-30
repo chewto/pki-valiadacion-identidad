@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     provider: null as string | null,
     error: null as string | null,
     inferenceMs: null as number | null,
+    sampleIntervalMs: 900 as number,
     videoRef: { current: null as HTMLVideoElement | null },
     captureNow: vi.fn(),
     retry: vi.fn(),
@@ -75,6 +76,7 @@ const runGuideMocks = () => {
   ];
   mocks.guide.provider = "wasm";
   mocks.guide.inferenceMs = 42;
+  mocks.guide.sampleIntervalMs = 900;
 };
 
 const modelProgressBar = () =>
@@ -94,6 +96,7 @@ describe("CapturaDocumentoGuiada", () => {
     mocks.guide.checklist = [];
     mocks.guide.provider = null;
     mocks.guide.inferenceMs = null;
+    mocks.guide.sampleIntervalMs = 900;
     mocks.guide.retry.mockReset();
   });
 
@@ -165,7 +168,9 @@ describe("CapturaDocumentoGuiada", () => {
     expect(
       screen.getByRole("button", { name: "Capturar ahora" })
     ).toBeTruthy();
-    expect(screen.getByText("Motor: wasm · 42 ms/frame")).toBeTruthy();
+    expect(
+      screen.getByText("Motor: wasm · 42 ms/frame · muestreo 900 ms")
+    ).toBeTruthy();
   });
 
   it("mantiene la guía lista aunque falten campos por detectar", () => {
@@ -212,6 +217,14 @@ describe("CapturaDocumentoGuiada", () => {
     expect(
       screen.getByRole("button", { name: "Reintentar" })
     ).toBeTruthy();
+  });
+
+  it("atenúa el fondo con una capa propia en lugar de una sombra gigante", () => {
+    runGuideMocks();
+    const { container } = renderGuide({ detectionOnly: true });
+
+    expect(container.querySelector(".document-guide-dim")).toBeTruthy();
+    expect(container.querySelector(".document-guide-target")).toBeTruthy();
   });
 
   it("ilumina el recuadro en verde y muestra el tamaño ideal", () => {

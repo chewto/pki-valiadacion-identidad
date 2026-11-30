@@ -1,4 +1,5 @@
 import {
+  DOCUMENT_MODEL_PROVIDER,
   isDocumentCountry,
   type DocumentCountry,
 } from "./document-model.config";
@@ -34,6 +35,8 @@ export interface DocumentVisionSession {
   country: DocumentCountry;
   client: DocumentDetectorClient;
   provider: string;
+  /** Lado del cuadrado de entrada del modelo (640 en los ONNX actuales). */
+  inputSize: number;
 }
 
 const SUPPORT_ERROR =
@@ -173,6 +176,7 @@ export const ensureDocumentVision = (
         labels: model.labels,
         inputSize: model.inputSize,
         wasmPaths: getDocumentWasmPaths(),
+        provider: DOCUMENT_MODEL_PROVIDER,
       });
 
       if (generation !== currentGeneration) {
@@ -181,7 +185,7 @@ export const ensureDocumentVision = (
       }
 
       const provider = client.getProvider();
-      session = { country, client, provider };
+      session = { country, client, provider, inputSize: model.inputSize };
       update({
         country,
         phase: "ready",

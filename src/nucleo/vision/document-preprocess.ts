@@ -48,13 +48,18 @@ export const computeLetterbox = (
 /**
  * Convierte RGBA intercalado a un tensor NCHW float32 normalizado a [0, 1].
  * El canvas ya debe incluir el relleno del letterbox.
+ *
+ * `out` permite reutilizar el buffer entre frames y evitar una asignación de
+ * ~4.9 MB por inferencia. Debe tener exactamente `3 * targetSize²` posiciones.
  */
 export const rgbaToNchwTensor = (
   pixels: Uint8ClampedArray,
-  targetSize: number
+  targetSize: number,
+  out?: Float32Array
 ): Float32Array => {
   const plane = targetSize * targetSize;
-  const data = new Float32Array(3 * plane);
+  const data =
+    out && out.length === 3 * plane ? out : new Float32Array(3 * plane);
 
   for (let i = 0; i < plane; i += 1) {
     const offset = i * 4;

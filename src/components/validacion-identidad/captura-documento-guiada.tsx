@@ -43,6 +43,7 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
     provider,
     error,
     inferenceMs,
+    sampleIntervalMs,
     videoRef,
     captureNow,
     retry,
@@ -51,6 +52,7 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
     tipoDocumento,
     lado,
     onCapture,
+    reportDetails: !detectionOnly,
   });
 
   const isRunning = phase === "running";
@@ -92,6 +94,35 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
     height: `${(GUIDE_TARGET_RECT.y2 - GUIDE_TARGET_RECT.y1) * 100}%`,
     "--guide-closeness": String(fit.closeness),
   } as CSSProperties;
+
+  // Cuatro bandas alrededor del recuadro: mismo efecto de foco que la antigua
+  // sombra de 9999px, pero sin rasterizar una capa gigante sobre el video.
+  const dimBands = {
+    top: {
+      left: 0,
+      top: 0,
+      right: 0,
+      height: `${GUIDE_TARGET_RECT.y1 * 100}%`,
+    },
+    bottom: {
+      left: 0,
+      bottom: 0,
+      right: 0,
+      height: `${(1 - GUIDE_TARGET_RECT.y2) * 100}%`,
+    },
+    left: {
+      left: 0,
+      top: `${GUIDE_TARGET_RECT.y1 * 100}%`,
+      width: `${GUIDE_TARGET_RECT.x1 * 100}%`,
+      height: `${(GUIDE_TARGET_RECT.y2 - GUIDE_TARGET_RECT.y1) * 100}%`,
+    },
+    right: {
+      right: 0,
+      top: `${GUIDE_TARGET_RECT.y1 * 100}%`,
+      width: `${(1 - GUIDE_TARGET_RECT.x2) * 100}%`,
+      height: `${(GUIDE_TARGET_RECT.y2 - GUIDE_TARGET_RECT.y1) * 100}%`,
+    },
+  } as const;
   const guideText = isRunning
     ? describeGuide(guide)
     : {
@@ -130,6 +161,12 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
         {(isRunning || isCapturing) && (
           <>
             <div className="document-guide-overlay" aria-hidden="true">
+              <div className="document-guide-dim">
+                <span style={dimBands.top} />
+                <span style={dimBands.bottom} />
+                <span style={dimBands.left} />
+                <span style={dimBands.right} />
+              </div>
               {boxes.map((box, index) =>
                 videoWidth > 0 && videoHeight > 0 ? (
                   <div
@@ -282,6 +319,7 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
         <p className="document-guide-meta">
           {provider ? `Motor: ${provider}` : "Motor: —"}
           {inferenceMs !== null ? ` · ${inferenceMs} ms/frame` : ""}
+          {` · muestreo ${sampleIntervalMs} ms`}
         </p>
       )}
     </section>

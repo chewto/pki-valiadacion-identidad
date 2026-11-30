@@ -169,6 +169,10 @@ export const FormularioDocumento: React.FC<Props> = ({
   const [feedback, setFeedback] = useState<ValidationFeedback | null>(null);
   const [retry, setRetry] = useState<boolean>(false);
   const [success, setSuccess] = useState<boolean>(false);
+  // Evita que la cámara se vuelva a montar durante la transición al siguiente
+  // paso (avance automático al agotar intentos o tras un resultado válido).
+  const [advancing, setAdvancing] = useState<boolean>(false);
+  const [attemptsExhausted, setAttemptsExhausted] = useState<boolean>(false);
 
   const [seconds, setSeconds] = useState<number>(5);
   const [disabled, setDisabled] = useState(true);
@@ -348,6 +352,8 @@ export const FormularioDocumento: React.FC<Props> = ({
     setSuccess(false);
     setFeedback(null);
     setError(false);
+    setAdvancing(false);
+    setAttemptsExhausted(false);
     if (autoAdvanceTimerRef.current) {
       clearTimeout(autoAdvanceTimerRef.current);
       autoAdvanceTimerRef.current = null;
@@ -369,16 +375,24 @@ export const FormularioDocumento: React.FC<Props> = ({
     }
   };
 
-  const scheduleAutoAdvance = () => {
+  /**
+   * Programa el avance del paso y oculta la captura de inmediato. De este modo
+   * la cámara no se remonta entre el fin de la validación y el cambio de paso.
+   */
+  const scheduleAdvance = (delayMs: number) => {
     clearPendingAutoAdvance();
+    setAdvancing(true);
     autoAdvanceTimerRef.current = setTimeout(() => {
       autoAdvanceTimerRef.current = null;
       if (ladoDocumento === "reverso") {
         setContinuarBoton(true);
       }
       nextStep();
-    }, FEEDBACK_AUTO_ADVANCE_MS);
+    }, delayMs);
   };
+
+  const scheduleAutoAdvance = () =>
+    scheduleAdvance(FEEDBACK_AUTO_ADVANCE_MS);
 
   /**
    * Deja la UI en estado "procesando" antes de cualquier espera.
@@ -399,6 +413,8 @@ export const FormularioDocumento: React.FC<Props> = ({
     setFeedback(null);
     setError(false);
     setSuccess(false);
+    setAdvancing(false);
+    setAttemptsExhausted(false);
     return attemptIdRef.current;
   };
 
@@ -431,7 +447,7 @@ export const FormularioDocumento: React.FC<Props> = ({
   };
 
   const handleGuidedCapture = (dataUrl: string) => {
-    if (loading || inFlightRef.current) return;
+    if (loading || advancing || inFlightRef.current) return;
     procesarImagenDocumento(dataUrl);
   };
 
@@ -657,6 +673,9 @@ export const FormularioDocumento: React.FC<Props> = ({
             setFeedback(validationFeedback);
             setRetry(true);
             setContinuarBoton(false);
+            setAttemptsExhausted(
+              !validationFeedback.canContinue && attemptsRemaining <= 0
+            );
             if (
               shouldAutoAdvanceAfterValidation(
                 validationFeedback,
@@ -669,15 +688,14 @@ export const FormularioDocumento: React.FC<Props> = ({
             // Sin panel de datos en pantalla, confirmamos automáticamente para
             // no bloquear el flujo esperando una corrección manual que ya no
             // se ofrece. Es el mismo efecto que tenía "Confirmar datos".
-            clearPendingAutoAdvance();
             setFeedback(null);
-            setTimeout(() => nextStep(), 700);
+            scheduleAdvance(700);
           } else if (resData.face && resData.faceDetected && resData.validSide) {
-            setTimeout(() => nextStep(), 700);
+            scheduleAdvance(700);
           } else if (conteo >= detectionTries) {
             setRetry(false);
             setSuccess(true);
-            setTimeout(() => nextStep(), 700);
+            scheduleAdvance(700);
           }
         }
 
@@ -702,6 +720,9 @@ export const FormularioDocumento: React.FC<Props> = ({
             setFeedback(validationFeedback);
             setRetry(true);
             setContinuarBoton(false);
+            setAttemptsExhausted(
+              !validationFeedback.canContinue && attemptsRemaining <= 0
+            );
             if (
               shouldAutoAdvanceAfterValidation(
                 validationFeedback,
@@ -711,8 +732,7 @@ export const FormularioDocumento: React.FC<Props> = ({
               scheduleAutoAdvance();
             }
           } else if (resData.validSide) {
-            setContinuarBoton(true);
-            setTimeout(() => nextStep(), 700);
+            scheduleAdvance(700);
           }
         }
 
@@ -778,6 +798,8 @@ export const FormularioDocumento: React.FC<Props> = ({
     setIsCorrupted(false);
     setContinuarBoton(false);
     setRetry(true);
+    setAdvancing(false);
+    setAttemptsExhausted(false);
     dispatch(clearCamposDocumento());
 
     if (guidePossible) {
@@ -788,6 +810,11 @@ export const FormularioDocumento: React.FC<Props> = ({
     fileInputRef.current?.click();
   };
 
+  // La captura solo se muestra cuando un nuevo intento puede empezar de verdad:
+  // sin validación en curso, sin avance programado, sin modal/error en pantalla.
+  const captureEnabled =
+    !loading && !advancing && !success && !showModal && !error;
+
   const retryLastValidation = () => {
     if (loading || inFlightRef.current) return;
     clearPendingAutoAdvance();
@@ -797,6 +824,8 @@ export const FormularioDocumento: React.FC<Props> = ({
     }
     setFeedback(null);
     setError(false);
+    setAdvancing(false);
+    setAttemptsExhausted(false);
     void validarDocumento(lastPayloadRef.current);
   };
 
@@ -1058,7 +1087,19 @@ export const FormularioDocumento: React.FC<Props> = ({
         />
       )}
 
-      {guidePossible && !loading && !success && (
+      {!loading && advancing && (
+        <Alert
+          color={attemptsExhausted ? "warning" : "info"}
+          className="text-center"
+          role="status"
+        >
+          {attemptsExhausted
+            ? "Se agotaron los intentos para este documento. Continuando con el siguiente paso…"
+            : "Documento procesado. Continuando con el siguiente paso…"}
+        </Alert>
+      )}
+
+      {guidePossible && captureEnabled && (
         <CapturaDocumentoGuiada
           key={`${ladoDocumento}-${guideSessionKey}`}
           country={countryCode}

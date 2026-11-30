@@ -9,9 +9,11 @@ import {
   ensureDocumentVision,
   getDocumentVisionSnapshot,
   retryDocumentVision,
+  type DocumentVisionSession,
 } from "../vision/document-vision.service";
 import { useDocumentCamera } from "./use-document-camera";
 import type { DocumentDetection } from "../vision/document-postprocess";
+import { computeSampleDelay, computeSampleSize } from "../vision/document-frame";
 
 export type DocumentGuidePhase =
   | "idle"
@@ -26,6 +28,11 @@ interface UseDocumentGuideOptions {
   tipoDocumento: string;
   lado: GuideSide;
   onCapture: (dataUrl: string) => void;
+  /**
+   * En el flujo real solo se muestra el video y la guía; omitir el checklist,
+   * las detecciones crudas y los ms por frame evita renders y estado por frame.
+   */
+  reportDetails?: boolean;
 }
 
 export const useDocumentGuide = ({
@@ -33,6 +40,7 @@ export const useDocumentGuide = ({
   tipoDocumento,
   lado,
   onCapture,
+  reportDetails = true,
 }: UseDocumentGuideOptions) => {
   const camera = useDocumentCamera();
   const { start: startCamera, stop: stopCamera, capture, videoRef } = camera;
@@ -44,9 +52,12 @@ export const useDocumentGuide = ({
   const [provider, setProvider] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [inferenceMs, setInferenceMs] = useState<number | null>(null);
+  const [sampleIntervalMs, setSampleIntervalMs] = useState<number>(
+    GUIDE_THRESHOLDS.inferenceIntervalMs
+  );
   const [restartKey, setRestartKey] = useState(0);
 
-  const loopRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const loopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stableSinceRef = useRef<number | null>(null);
   const capturingRef = useRef(false);
   const inferenceInFlightRef = useRef(false);
@@ -60,7 +71,7 @@ export const useDocumentGuide = ({
 
   const stopLoop = useCallback(() => {
     if (loopRef.current) {
-      clearInterval(loopRef.current);
+      clearTimeout(loopRef.current);
       loopRef.current = null;
     }
   }, []);
@@ -114,6 +125,9 @@ export const useDocumentGuide = ({
 
     const finishWithError = (message: string) => {
       if (cancelled) return;
+      // Evita que el `finally` del frame en curso reprograme el bucle después
+      // de detener la cámara.
+      cancelled = true;
       stopLoop();
       setPhase("error");
       setError(message);
@@ -130,7 +144,7 @@ export const useDocumentGuide = ({
       capturingRef.current = false;
       stableSinceRef.current = null;
 
-      let session;
+      let session: DocumentVisionSession;
       try {
         // La descarga puede haber empezado al iniciar la validación; aquí solo
         // se espera a que el detector compartido esté listo.
@@ -171,6 +185,24 @@ export const useDocumentGuide = ({
 
       setPhase("running");
 
+      const scheduleNext = (cycleMs: number) => {
+        if (cancelled || capturingRef.current) return;
+
+        const delay = computeSampleDelay(
+          cycleMs,
+          GUIDE_THRESHOLDS.inferenceIntervalMs,
+          GUIDE_THRESHOLDS.maxInferenceIntervalMs
+        );
+
+        if (reportDetails) {
+          setSampleIntervalMs(delay);
+        }
+
+        loopRef.current = setTimeout(() => {
+          void runFrame();
+        }, delay);
+      };
+
       const runFrame = async () => {
         if (
           cancelled ||
@@ -180,12 +212,45 @@ export const useDocumentGuide = ({
           return;
         }
         const video = videoRef.current;
-        if (!video || video.readyState < 2 || video.videoWidth === 0) return;
+        if (!video || video.readyState < 2 || video.videoWidth === 0) {
+          scheduleNext(0);
+          return;
+        }
+        if (typeof document !== "undefined" && document.hidden) {
+          scheduleNext(GUIDE_THRESHOLDS.inferenceIntervalMs);
+          return;
+        }
 
         inferenceInFlightRef.current = true;
+        const cycleStartedAt = performance.now();
 
         try {
-          const bitmap = await createImageBitmap(video);
+          // Se reduce el snapshot al tamaño de entrada del modelo para que la
+          // copia desde el video y el readback no compitan con el compositor.
+          const sample = computeSampleSize(
+            video.videoWidth,
+            video.videoHeight,
+            session.inputSize
+          );
+          let bitmap: ImageBitmap;
+          try {
+            bitmap = sample
+              ? await createImageBitmap(video, {
+                  resizeWidth: sample.width,
+                  resizeHeight: sample.height,
+                  resizeQuality: "medium",
+                })
+              : await createImageBitmap(video);
+          } catch {
+            // Navegadores sin soporte de resize en createImageBitmap.
+            bitmap = await createImageBitmap(video);
+          }
+
+          if (cancelled) {
+            bitmap.close();
+            return;
+          }
+
           const result = await detector.detect(
             bitmap,
             GUIDE_THRESHOLDS.confidence,
@@ -193,9 +258,12 @@ export const useDocumentGuide = ({
           );
           if (!result || cancelled) return;
           consecutiveFrameErrors = 0;
-          setInferenceMs(Math.round(result.inferenceMs));
-          setDetections(result.detections);
-          setChecklist(getFieldChecklist(profile, result.detections));
+
+          if (reportDetails) {
+            setInferenceMs(Math.round(result.inferenceMs));
+            setDetections(result.detections);
+            setChecklist(getFieldChecklist(profile, result.detections));
+          }
 
           const nextGuide = buildGuideState({
             country,
@@ -235,12 +303,11 @@ export const useDocumentGuide = ({
           }
         } finally {
           inferenceInFlightRef.current = false;
+          scheduleNext(performance.now() - cycleStartedAt);
         }
       };
 
-      loopRef.current = setInterval(() => {
-        void runFrame();
-      }, GUIDE_THRESHOLDS.inferenceIntervalMs);
+      void runFrame();
     };
 
     void start();
@@ -262,6 +329,7 @@ export const useDocumentGuide = ({
     stopLoop,
     videoRef,
     captureNow,
+    reportDetails,
   ]);
 
   return {
@@ -272,6 +340,7 @@ export const useDocumentGuide = ({
     provider,
     error,
     inferenceMs,
+    sampleIntervalMs,
     videoRef,
     cameraStatus: camera.status,
     cameraError: camera.error,
