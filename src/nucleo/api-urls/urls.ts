@@ -81,7 +81,6 @@ export const URLS = {
   frontValidation: `${urlBase}/document/front`,
   backValidation: `${urlBase}/document/back`,
   saveVideo: `${urlBase}/upload-video`,
-  ocr: `https://colombia.efirmaplus.com/validacion-ocr-back/ocr`
 }
 
 export const validationRedirects = {

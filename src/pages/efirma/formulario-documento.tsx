@@ -528,20 +528,11 @@ export const FormularioDocumento: React.FC<Props> = ({
       lastPayloadRef.current = data;
 
       // --- BLOQUE OCR ---
-      const ocrTimeStart = Date.now();
-      let durationOcr = 0;
-
-      try {
-        const resOcr = await axios.post(`${URLS.ocr}?country=${getCountry()}`, { image: data.imagen });
-        durationOcr = Date.now() - ocrTimeStart;
-        data["ocr"] = resOcr.data.ocr;
-        data["textAngle"] = resOcr.data.textAngle;
-        setOcrReq(requestSucceeded());
-      } catch (error) {
-        console.error("OCR Error:", error);
-        setOcrReq(requestFailed());
-        // Si el OCR es crítico, podrías poner un return aquí
-      }
+      // El OCR ahora corre dentro de la API (PaddleOCR): no se llama al
+      // microservicio externo ni se envian `ocr`/`textAngle`. La validacion
+      // del documento los calcula en el backend cuando no vienen.
+      const durationOcr = 0;
+      setOcrReq(requestSucceeded());
 
       // --- BLOQUE DETECTION (El que fallaba) ---
       try {
