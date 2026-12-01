@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Spinner } from "reactstrap";
 import type { GuideSide } from "../../nucleo/vision/document-model.config";
 import {
@@ -22,6 +22,10 @@ interface Props {
    * usa el modo completo por defecto.
    */
   detectionOnly?: boolean;
+  /**
+   * Muestra el detector en un modal a pantalla completa (100dvh) sin scroll.
+   */
+  modal?: boolean;
 }
 
 const modelSizeLabel = (country: string): string =>
@@ -33,7 +37,16 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
   lado,
   onCapture,
   detectionOnly = false,
+  modal = false,
 }) => {
+  useEffect(() => {
+    if (!modal) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [modal]);
   // Estado de la precarga que arrancó al iniciar la validación.
   const vision = useDocumentVision();
   const {
@@ -134,7 +147,12 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
       };
 
   return (
-    <section className="document-guide" aria-label="Guía para capturar el documento">
+    <section
+      className={`document-guide${modal ? " document-guide--modal" : ""}`}
+      role={modal ? "dialog" : undefined}
+      aria-modal={modal ? true : undefined}
+      aria-label="Guía para capturar el documento"
+    >
       <div
         className={`document-guide-frame${isRunning || isCapturing ? "" : " is-offscreen"}`}
         style={

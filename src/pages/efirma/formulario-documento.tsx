@@ -1107,6 +1107,7 @@ export const FormularioDocumento: React.FC<Props> = ({
           lado={guideSide}
           onCapture={handleGuidedCapture}
           detectionOnly
+          modal
         />
       )}
 
