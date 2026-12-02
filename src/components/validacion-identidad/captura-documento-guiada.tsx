@@ -88,11 +88,11 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
 
     const warningTimer = window.setTimeout(() => {
       setShowAssistWarning(true);
-    }, 8000);
+    }, 10000);
 
     const fallbackTimer = window.setTimeout(() => {
       setShowManualFallback(true);
-    }, 15000);
+    }, 25000);
 
     return () => {
       window.clearTimeout(warningTimer);

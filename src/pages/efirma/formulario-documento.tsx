@@ -811,9 +811,9 @@ export const FormularioDocumento: React.FC<Props> = ({
   };
 
   // La captura solo se muestra cuando un nuevo intento puede empezar de verdad:
-  // sin validación en curso, sin avance programado, sin modal/error en pantalla.
+  // sin validación en curso, sin avance programado, sin modal/error/feedback en pantalla.
   const captureEnabled =
-    !loading && !advancing && !success && !showModal && !error;
+    !loading && !advancing && !success && !showModal && !error && !feedback;
 
   const retryLastValidation = () => {
     if (loading || inFlightRef.current) return;
@@ -1085,6 +1085,18 @@ export const FormularioDocumento: React.FC<Props> = ({
           id={feedbackId}
           feedback={feedback}
         />
+      )}
+
+      {guidePossible && !loading && !advancing && !success && (feedback || error) && (
+        <div className="flex justify-center mt-3">
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={requestRecapture}
+          >
+            Reintentar
+          </button>
+        </div>
       )}
 
       {!loading && advancing && (

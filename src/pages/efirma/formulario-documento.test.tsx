@@ -617,7 +617,7 @@ describe("FormularioDocumento - guía obligatoria", () => {
     expect(screen.queryByTestId("captura-guiada")).toBeNull();
   });
 
-  it("mantiene la captura disponible mientras queden intentos", async () => {
+  it("pausa la captura tras un intento fallido y permite reintentar manualmente", async () => {
     const nextStep = vi.fn();
 
     apiPost.mockImplementation((url: string) => {
@@ -641,9 +641,16 @@ describe("FormularioDocumento - guía obligatoria", () => {
         screen.getByText("No pudimos validar el documento.")
       ).toBeTruthy()
     );
-    expect(screen.getByTestId("captura-guiada")).toBeTruthy();
+    expect(screen.queryByTestId("captura-guiada")).toBeNull();
     expect(screen.queryByText(/Se agotaron los intentos/)).toBeNull();
     expect(nextStep).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("captura-guiada")).toBeTruthy()
+    );
+    expect(screen.queryByText("No pudimos validar el documento.")).toBeNull();
   });
 
   it("oculta la captura mientras avanza automáticamente tras una lectura válida", async () => {
