@@ -77,6 +77,28 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
   const progressPercent = Math.round(vision.progress * 100);
 
   const [videoSize, setVideoSize] = useState({ width: 0, height: 0 });
+  const [showAssistWarning, setShowAssistWarning] = useState(false);
+  const [showManualFallback, setShowManualFallback] = useState(false);
+
+  useEffect(() => {
+    setShowAssistWarning(false);
+    setShowManualFallback(false);
+
+    if (!isRunning) return;
+
+    const warningTimer = window.setTimeout(() => {
+      setShowAssistWarning(true);
+    }, 8000);
+
+    const fallbackTimer = window.setTimeout(() => {
+      setShowManualFallback(true);
+    }, 15000);
+
+    return () => {
+      window.clearTimeout(warningTimer);
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [isRunning, country, tipoDocumento, lado]);
 
   const videoWidth =
     videoSize.width > 0 ? videoSize.width : (videoRef.current?.videoWidth ?? 0);
@@ -217,6 +239,26 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
             <div className="document-guide-badge">
               {isCapturing ? "Procesando..." : "Guía activa"}
             </div>
+            {isRunning && (showAssistWarning || (detectionOnly && showManualFallback)) && (
+              <div className="document-guide-fallback" role="status" aria-live="polite">
+                {detectionOnly && showManualFallback ? (
+                  <>
+                    <span>¿No se detecta automáticamente?</span>
+                    <button
+                      type="button"
+                      className="document-guide-fallback-btn"
+                      onClick={captureNow}
+                    >
+                      Capturar manualmente
+                    </button>
+                  </>
+                ) : (
+                  <span>
+                    ¿Problemas para detectar? Busca buena luz, fondo liso y evita reflejos.
+                  </span>
+                )}
+              </div>
+            )}
             <div
               className={`document-guide-message${messageStateClass}`}
               role="status"
