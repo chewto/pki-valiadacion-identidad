@@ -146,6 +146,24 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
           : "En un momento podrás alinear el documento.",
       };
 
+  const isWarningCode =
+    guide?.code === "wrong_side" ||
+    guide?.code === "wrong_document" ||
+    guide?.code === "multiple_documents" ||
+    guide?.code === "out_of_frame" ||
+    guide?.code === "blurry" ||
+    guide?.code === "dark" ||
+    guide?.code === "bright" ||
+    guide?.code === "glare";
+
+  const messageStateClass = isCapturing
+    ? " is-capturing"
+    : guide?.code === "ready"
+      ? " is-ready"
+      : isWarningCode
+        ? " is-warning"
+        : "";
+
   return (
     <section
       className={`document-guide${modal ? " document-guide--modal" : ""}`}
@@ -198,6 +216,14 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
             </div>
             <div className="document-guide-badge">
               {isCapturing ? "Procesando..." : "Guía activa"}
+            </div>
+            <div
+              className={`document-guide-message${messageStateClass}`}
+              role="status"
+              aria-live="polite"
+            >
+              <strong>{guideText.message}</strong>
+              <span>{guideText.hint}</span>
             </div>
           </>
         )}
@@ -273,19 +299,6 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
             </div>
           )}
         </section>
-      )}
-
-      {(isRunning || isCapturing) && (
-        <div
-          className={`document-guide-message${
-            guide?.code === "ready" ? " is-ready" : ""
-          }`}
-          role="status"
-          aria-live="polite"
-        >
-          <strong>{guideText.message}</strong>
-          <span>{guideText.hint}</span>
-        </div>
       )}
 
       {!detectionOnly && isRunning && checklist.length > 0 && (
