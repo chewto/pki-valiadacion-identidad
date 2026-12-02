@@ -324,6 +324,12 @@ export const getGuideProfile = (
   return profiles[documentKey]?.[lado] ?? null;
 };
 
+export const isDocumentGuideSupported = (
+  country: string,
+  tipoDocumento: string,
+  lado: GuideSide
+): boolean => getGuideProfile(country, tipoDocumento, lado) !== null;
+
 export const getExpectedContainers = (
   country: string,
   tipoDocumento: string,

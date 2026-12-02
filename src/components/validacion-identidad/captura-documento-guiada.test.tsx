@@ -306,4 +306,22 @@ describe("CapturaDocumentoGuiada", () => {
     expect(screen.queryByText(/Aleja ·/)).toBeNull();
     expect(screen.queryByText("Tamaño ideal")).toBeNull();
   });
+
+  it("renderiza el fallback y notifica onUnsupported cuando el documento no está soportado", () => {
+    const onUnsupported = vi.fn();
+    render(
+      <CapturaDocumentoGuiada
+        country="HND"
+        tipoDocumento="PASAPORTE"
+        lado="anverso"
+        onCapture={vi.fn()}
+        onUnsupported={onUnsupported}
+        fallback={<div>Captura normal</div>}
+      />
+    );
+
+    expect(screen.getByText("Captura normal")).toBeTruthy();
+    expect(screen.queryByLabelText("Guía para capturar el documento")).toBeNull();
+    expect(onUnsupported).toHaveBeenCalledTimes(1);
+  });
 });

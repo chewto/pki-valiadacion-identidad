@@ -1,6 +1,9 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { Spinner } from "reactstrap";
-import type { GuideSide } from "../../nucleo/vision/document-model.config";
+import {
+  isDocumentGuideSupported,
+  type GuideSide,
+} from "../../nucleo/vision/document-model.config";
 import {
   GUIDE_TARGET_RECT,
   NO_FIT,
@@ -26,6 +29,14 @@ interface Props {
    * Muestra el detector en un modal a pantalla completa (100dvh) sin scroll.
    */
   modal?: boolean;
+  /**
+   * Se invoca cuando el documento/país no está soportado por el modelo de guía.
+   */
+  onUnsupported?: () => void;
+  /**
+   * Contenido alternativo a mostrar cuando el documento no está soportado.
+   */
+  fallback?: React.ReactNode;
 }
 
 const modelSizeLabel = (country: string): string =>
@@ -38,9 +49,19 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
   onCapture,
   detectionOnly = false,
   modal = false,
+  onUnsupported,
+  fallback = null,
 }) => {
+  const guideSupported = isDocumentGuideSupported(country, tipoDocumento, lado);
+
   useEffect(() => {
-    if (!modal) return;
+    if (!guideSupported) {
+      onUnsupported?.();
+    }
+  }, [guideSupported, onUnsupported]);
+
+  useEffect(() => {
+    if (!modal || !guideSupported) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
@@ -185,6 +206,10 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
       : isWarningCode
         ? " is-warning"
         : "";
+
+  if (!guideSupported) {
+    return <>{fallback}</>;
+  }
 
   return (
     <section

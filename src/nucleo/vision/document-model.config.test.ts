@@ -5,6 +5,7 @@ import {
   getCountryModelFile,
   getGuideProfile,
   getModelUrl,
+  isDocumentGuideSupported,
   toModelResolveUrl,
 } from "./document-model.config";
 
@@ -46,5 +47,13 @@ describe("document-model.config", () => {
     expect(honduras?.containers).toEqual(["dni_reverso"]);
 
     expect(getGuideProfile("HND", "PASAPORTE", "anverso")).toBeNull();
+  });
+
+  it("indica si un documento está soportado por la guía del país", () => {
+    expect(isDocumentGuideSupported("COL", "PASAPORTE", "anverso")).toBe(true);
+    expect(isDocumentGuideSupported("COL", "Pasaporte", "anverso")).toBe(true);
+    expect(isDocumentGuideSupported("HND", "DNI", "anverso")).toBe(true);
+    expect(isDocumentGuideSupported("HND", "PASAPORTE", "anverso")).toBe(false);
+    expect(isDocumentGuideSupported("HND", "pasaporte", "anverso")).toBe(false);
   });
 });
