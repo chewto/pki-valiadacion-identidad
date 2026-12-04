@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { Dispatch, SetStateAction, useEffect, useRef, useState } from "react";
+import { Dispatch, SetStateAction, useEffect, useMemo, useRef, useState } from "react";
 import "@styles/styles.css";
 import "@styles/selfie-movil.component.css";
 import "@styles/formulario-style.component.css";
@@ -20,6 +20,8 @@ import {
   setBackResult,
   setFrontDetection,
   setBackDetection,
+  setCamposDocumento,
+  clearCamposDocumento,
 } from "../../nucleo/redux/slices/validacionDocumentoSlice";
 import { Alert, Spinner } from "reactstrap";
 import "react-html5-camera-photo/build/css/index.css";
@@ -30,9 +32,22 @@ import { Advertencia } from "@components/ui/advertencia";
 import SuccessStep from "@components/ui/success-step";
 import { setBackTime, setFrontTime } from "@nucleo/redux/slices/timerSlice";
 import api from "@nucleo/api-urls/api";
-import type { ValidationFeedback } from "../../nucleo/interfaces/validacion-identidad/informacion-identidad.interface";
+import type {
+  ValidationFeedback,
+} from "../../nucleo/interfaces/validacion-identidad/informacion-identidad.interface";
 import { normalizeValidationFeedback, shouldAutoAdvanceAfterValidation } from "../../nucleo/services/validation-feedback.service";
 import { ValidationFeedbackPanel } from "../../components/ui/validation-feedback-panel";
+import { CapturaDocumentoGuiada } from "../../components/validacion-identidad/captura-documento-guiada";
+import {
+  getGuideProfile,
+  isDocumentGuideEnabled,
+} from "../../nucleo/vision/document-model.config";
+import type { GuideSide } from "../../nucleo/vision/document-model.config";
+import {
+  hasRequiredFieldValues,
+  mapFieldsFromValidationResponse,
+  mergeCampos,
+} from "../../nucleo/vision/document-fields";
 import { useValidationWebSocket } from "../../nucleo/hooks/useValidationWebSocket";
 import { getOcrStepProgress } from "../../nucleo/constants/ocr-progress";
 // import Camera from '@pages/efirma/nueva-camara'
@@ -145,7 +160,6 @@ export const FormularioDocumento: React.FC<Props> = ({
   const publicPath =
     "./svg/prod/" +
     `${placeholder}_${tipoDocumentoNormalizado.toLowerCase().replace(/ /g, "_")}.svg`;
-  console.log(publicPath)
   // const [detectCount, setDetectCount] = useState<number>(1)
   const [triesCounter, setTriesCounter] = useState<number>(tries);
   const [showModal, setShowModal] = useState<boolean>(false);
@@ -155,6 +169,10 @@ export const FormularioDocumento: React.FC<Props> = ({
   const [feedback, setFeedback] = useState<ValidationFeedback | null>(null);
   const [retry, setRetry] = useState<boolean>(false);
   const [success, setSuccess] = useState<boolean>(false);
+  // Evita que la cámara se vuelva a montar durante la transición al siguiente
+  // paso (avance automático al agotar intentos o tras un resultado válido).
+  const [advancing, setAdvancing] = useState<boolean>(false);
+  const [attemptsExhausted, setAttemptsExhausted] = useState<boolean>(false);
 
   const [seconds, setSeconds] = useState<number>(5);
   const [disabled, setDisabled] = useState(true);
@@ -166,6 +184,28 @@ export const FormularioDocumento: React.FC<Props> = ({
   // Identifica el intento actual para no pisar el estado de uno más nuevo.
   const attemptIdRef = useRef(0);
   const feedbackId = "document-validation-feedback";
+
+  const [guideSessionKey, setGuideSessionKey] = useState<number>(0);
+
+  const guideSide: GuideSide =
+    ladoDocumento === "reverso" ? "reverso" : "anverso";
+  const countryCode = getCountry();
+  const guideProfile = useMemo(
+    () =>
+      getGuideProfile(
+        countryCode,
+        tipoDocumentoNormalizado,
+        guideSide
+      ),
+    [countryCode, tipoDocumentoNormalizado, guideSide]
+  );
+  // Con la guía habilitada la detección es obligatoria: no se ofrece subir una
+  // imagen. Si el flag está apagado o el documento no tiene perfil, se conserva
+  // el flujo de captura normal.
+  const guidePossible = useMemo(
+    () => isDocumentGuideEnabled() && guideProfile !== null,
+    [guideProfile]
+  );
 
   useEffect(() => {
     // Si el modal no está visible, reseteamos todo y no ejecutamos el timer
@@ -312,6 +352,8 @@ export const FormularioDocumento: React.FC<Props> = ({
     setSuccess(false);
     setFeedback(null);
     setError(false);
+    setAdvancing(false);
+    setAttemptsExhausted(false);
     if (autoAdvanceTimerRef.current) {
       clearTimeout(autoAdvanceTimerRef.current);
       autoAdvanceTimerRef.current = null;
@@ -333,16 +375,24 @@ export const FormularioDocumento: React.FC<Props> = ({
     }
   };
 
-  const scheduleAutoAdvance = () => {
+  /**
+   * Programa el avance del paso y oculta la captura de inmediato. De este modo
+   * la cámara no se remonta entre el fin de la validación y el cambio de paso.
+   */
+  const scheduleAdvance = (delayMs: number) => {
     clearPendingAutoAdvance();
+    setAdvancing(true);
     autoAdvanceTimerRef.current = setTimeout(() => {
       autoAdvanceTimerRef.current = null;
       if (ladoDocumento === "reverso") {
         setContinuarBoton(true);
       }
       nextStep();
-    }, FEEDBACK_AUTO_ADVANCE_MS);
+    }, delayMs);
   };
+
+  const scheduleAutoAdvance = () =>
+    scheduleAdvance(FEEDBACK_AUTO_ADVANCE_MS);
 
   /**
    * Deja la UI en estado "procesando" antes de cualquier espera.
@@ -363,7 +413,42 @@ export const FormularioDocumento: React.FC<Props> = ({
     setFeedback(null);
     setError(false);
     setSuccess(false);
+    setAdvancing(false);
+    setAttemptsExhausted(false);
     return attemptIdRef.current;
+  };
+
+  const procesarImagenDocumento = (dataURLImage: string) => {
+    if (inFlightRef.current) return;
+
+    if (dataURLImage.length <= 10) {
+      setIsCorrupted(true);
+      setLoading(false);
+      return;
+    }
+
+    dispatch(setFotos({ labelFoto: ladoDocumento, data: dataURLImage }));
+
+    const data = {
+      id: id,
+      imagen: dataURLImage,
+      nombre: informacionFirmador.nombre ?? validacionDocumento.ocr.data.name,
+      apellido: informacionFirmador.apellido ?? validacionDocumento.ocr.data.lastName,
+      documento: informacionFirmador.documento ?? validacionDocumento.ocr.data.ID,
+      ladoDocumento,
+      tipoDocumento: tipoDocumentoNormalizado,
+      imagenPersona: informacion.foto_persona,
+      country: informacionFirmador.pais,
+      tries: conteo,
+      allFrames: ladoDocumento === "anverso" ? pruebaVida.allFrames : [],
+    };
+
+    void validarDocumento(data);
+  };
+
+  const handleGuidedCapture = (dataUrl: string) => {
+    if (loading || advancing || inFlightRef.current) return;
+    procesarImagenDocumento(dataUrl);
   };
 
   const handleCapture = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -410,23 +495,7 @@ export const FormularioDocumento: React.FC<Props> = ({
           throw new Error("La imagen procesada quedó vacía");
         }
 
-        dispatch(setFotos({ labelFoto: ladoDocumento, data: dataURLImage }));
-
-        const data = {
-          id: id,
-          imagen: dataURLImage,
-          nombre: informacionFirmador.nombre ?? validacionDocumento.ocr.data.name,
-          apellido: informacionFirmador.apellido ?? validacionDocumento.ocr.data.lastName,
-          documento: informacionFirmador.documento ?? validacionDocumento.ocr.data.ID,
-          ladoDocumento,
-          tipoDocumento: tipoDocumentoNormalizado,
-          imagenPersona: informacion.foto_persona,
-          country: informacionFirmador.pais,
-          tries: conteo,
-          allFrames: ladoDocumento === "anverso" ? pruebaVida.allFrames : [],
-        };
-
-        void validarDocumento(data);
+        procesarImagenDocumento(dataURLImage);
       } catch (processingError) {
         console.error("Error procesando la imagen del documento:", processingError);
         setIsCorrupted(true);
@@ -585,10 +654,28 @@ export const FormularioDocumento: React.FC<Props> = ({
             dispatch(setFotos({ labelFoto: "foto_persona", data: resData.bestFrame }));
           }
 
+          const mappedFields = mapFieldsFromValidationResponse(resData);
+          const mergedFields = mergeCampos(
+            validacionDocumento.campos,
+            mappedFields
+          );
+          if (mergedFields) {
+            dispatch(setCamposDocumento(mergedFields));
+          }
+
+          const fieldsNeedReview = Boolean(
+            guidePossible &&
+              guideProfile &&
+              !hasRequiredFieldValues(mergedFields, guideProfile)
+          );
+
           if (validationFeedback.hasIssues) {
             setFeedback(validationFeedback);
             setRetry(true);
             setContinuarBoton(false);
+            setAttemptsExhausted(
+              !validationFeedback.canContinue && attemptsRemaining <= 0
+            );
             if (
               shouldAutoAdvanceAfterValidation(
                 validationFeedback,
@@ -597,12 +684,18 @@ export const FormularioDocumento: React.FC<Props> = ({
             ) {
               scheduleAutoAdvance();
             }
+          } else if (fieldsNeedReview) {
+            // Sin panel de datos en pantalla, confirmamos automáticamente para
+            // no bloquear el flujo esperando una corrección manual que ya no
+            // se ofrece. Es el mismo efecto que tenía "Confirmar datos".
+            setFeedback(null);
+            scheduleAdvance(700);
           } else if (resData.face && resData.faceDetected && resData.validSide) {
-            setTimeout(() => nextStep(), 700);
+            scheduleAdvance(700);
           } else if (conteo >= detectionTries) {
             setRetry(false);
             setSuccess(true);
-            setTimeout(() => nextStep(), 700);
+            scheduleAdvance(700);
           }
         }
 
@@ -614,10 +707,22 @@ export const FormularioDocumento: React.FC<Props> = ({
           dispatch(setBackResult({ sideResult: validationFeedback.canContinue }));
           dispatch(setFotos({ labelFoto: ladoDocumento, data: resData.image }));
 
+          const mappedFields = mapFieldsFromValidationResponse(resData);
+          const mergedFields = mergeCampos(
+            validacionDocumento.campos,
+            mappedFields
+          );
+          if (mergedFields) {
+            dispatch(setCamposDocumento(mergedFields));
+          }
+
           if (validationFeedback.hasIssues) {
             setFeedback(validationFeedback);
             setRetry(true);
             setContinuarBoton(false);
+            setAttemptsExhausted(
+              !validationFeedback.canContinue && attemptsRemaining <= 0
+            );
             if (
               shouldAutoAdvanceAfterValidation(
                 validationFeedback,
@@ -627,8 +732,7 @@ export const FormularioDocumento: React.FC<Props> = ({
               scheduleAutoAdvance();
             }
           } else if (resData.validSide) {
-            setContinuarBoton(true);
-            setTimeout(() => nextStep(), 700);
+            scheduleAdvance(700);
           }
         }
 
@@ -694,8 +798,22 @@ export const FormularioDocumento: React.FC<Props> = ({
     setIsCorrupted(false);
     setContinuarBoton(false);
     setRetry(true);
+    setAdvancing(false);
+    setAttemptsExhausted(false);
+    dispatch(clearCamposDocumento());
+
+    if (guidePossible) {
+      setGuideSessionKey((value) => value + 1);
+      return;
+    }
+
     fileInputRef.current?.click();
   };
+
+  // La captura solo se muestra cuando un nuevo intento puede empezar de verdad:
+  // sin validación en curso, sin avance programado, sin modal/error/feedback en pantalla.
+  const captureEnabled =
+    !loading && !advancing && !success && !showModal && !error && !feedback;
 
   const retryLastValidation = () => {
     if (loading || inFlightRef.current) return;
@@ -706,6 +824,8 @@ export const FormularioDocumento: React.FC<Props> = ({
     }
     setFeedback(null);
     setError(false);
+    setAdvancing(false);
+    setAttemptsExhausted(false);
     void validarDocumento(lastPayloadRef.current);
   };
 
@@ -713,13 +833,13 @@ export const FormularioDocumento: React.FC<Props> = ({
     <div className="documento-container">
       <SuccessStep show={success} />
 
-      {tipoDocumento === passport && ladoDocumento === "anverso" && (
+      {!guidePossible && tipoDocumento === passport && ladoDocumento === "anverso" && (
         <h2 className="documento-title">
           Subir foto del {placeholder} de su {tipoDocumento}
         </h2>
       )}
 
-      {tipoDocumento !== passport && (
+      {!guidePossible && tipoDocumento !== passport && (
         <h2 className="documento-title">
           Subir foto del {placeholder} de su {tipoDocumento}
         </h2>
@@ -967,13 +1087,48 @@ export const FormularioDocumento: React.FC<Props> = ({
         />
       )}
 
-      {ladoDocumento === "reverso" && tipoDocumento === passport ? (
+      {guidePossible && !loading && !advancing && !success && (feedback || error) && (
+        <div className="flex justify-center mt-3">
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={requestRecapture}
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
+
+      {!loading && advancing && (
+        <Alert
+          color={attemptsExhausted ? "warning" : "info"}
+          className="text-center"
+          role="status"
+        >
+          {attemptsExhausted
+            ? "Se agotaron los intentos para este documento. Continuando con el siguiente paso…"
+            : "Documento procesado. Continuando con el siguiente paso…"}
+        </Alert>
+      )}
+
+      {guidePossible && captureEnabled && (
+        <CapturaDocumentoGuiada
+          key={`${ladoDocumento}-${guideSessionKey}`}
+          country={countryCode}
+          tipoDocumento={tipoDocumentoNormalizado}
+          lado={guideSide}
+          onCapture={handleGuidedCapture}
+          detectionOnly
+          modal
+        />
+      )}
+
+      {!guidePossible && (ladoDocumento === "reverso" && tipoDocumento === passport ? (
         <></>
       ) : (
         <>
           {mobile && (
             <>
-
               {!horizontal && (
                 <div className={`${loading ? "hidden" : "flex"} flex-col `}>
                   <span className="text-center font-bold text-sm md:text-base m-0">
@@ -1051,13 +1206,14 @@ export const FormularioDocumento: React.FC<Props> = ({
             </label>
           )}
         </>
-      )}
+      ))}
 
-      {preview.length >= 1 && !loading && tipoDocumento != passport && (
+      {!guidePossible && preview.length >= 1 && !loading && tipoDocumento != passport && (
         <Previsualizacion preview={preview} nombrePreview={ladoDocumento} />
       )}
 
-      {preview.length >= 1 &&
+      {!guidePossible &&
+        preview.length >= 1 &&
         !loading &&
         tipoDocumento == passport &&
         ladoDocumento == "anverso" && (
