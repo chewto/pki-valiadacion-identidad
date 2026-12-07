@@ -12,7 +12,7 @@ import type { DocumentDetection } from "./document-postprocess";
 import type { DocumentFit } from "./document-fit";
 import {
   assessDocumentFit,
-  GUIDE_TARGET_RECT,
+  getGuideTargetRect,
   NO_FIT,
 } from "./document-fit";
 
@@ -236,6 +236,18 @@ export const buildGuideState = (input: GuideInput): GuideState => {
 
   const union = getUnionBox(expectedDetections);
   const orientationMode = getCountryOrientationMode(country);
+  if (orientationMode === "horizontal" && frameWidth > frameHeight) {
+    return {
+      code: "wrong_orientation",
+      message: "Coloca el teléfono en vertical.",
+      hint: "Mantén el teléfono en vertical y el documento en horizontal dentro del recuadro.",
+      canCapture: false,
+      missing: [],
+      detectedLabels,
+      fit: NO_FIT,
+      containerBoxes,
+    };
+  }
   if (!union) {
     return {
       code: "no_document",
@@ -268,18 +280,24 @@ export const buildGuideState = (input: GuideInput): GuideState => {
     };
   }
 
+  const targetRect = getGuideTargetRect(
+    orientationMode,
+    frameWidth,
+    frameHeight
+  );
   const fit = assessDocumentFit({
     box: union,
     frameWidth,
     frameHeight,
     tolerance: input.tolerance ?? GUIDE_SCALE_TOLERANCE,
+    target: targetRect,
   });
 
   const centerX = (union.x1 + union.x2) / 2;
   const centerY = (union.y1 + union.y2) / 2;
-  const targetCenterX = ((GUIDE_TARGET_RECT.x1 + GUIDE_TARGET_RECT.x2) / 2) *
+  const targetCenterX = ((targetRect.x1 + targetRect.x2) / 2) *
     Math.max(frameWidth, 1);
-  const targetCenterY = ((GUIDE_TARGET_RECT.y1 + GUIDE_TARGET_RECT.y2) / 2) *
+  const targetCenterY = ((targetRect.y1 + targetRect.y2) / 2) *
     Math.max(frameHeight, 1);
   const offsetX = Math.abs(centerX - targetCenterX) / Math.max(frameWidth, 1);
   const offsetY = Math.abs(centerY - targetCenterY) / Math.max(frameHeight, 1);

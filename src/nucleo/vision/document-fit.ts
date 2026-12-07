@@ -19,6 +19,54 @@ export const GUIDE_TARGET_RECT: GuideTargetRect = {
   y2: 0.92,
 };
 
+const HORIZONTAL_FALLBACK_RECT: GuideTargetRect = {
+  x1: 0.06,
+  y1: 0.3,
+  x2: 0.94,
+  y2: 0.7,
+};
+
+const ID1_ASPECT_RATIO = 1.586;
+
+/**
+ * Devuelve el recuadro objetivo según el modo de orientación del país.
+ * En modo "horizontal" (ej. HND con teléfono en vertical), el recuadro
+ * mantiene proporción horizontal de documento (1.586:1) centrado en el frame.
+ */
+export const getGuideTargetRect = (
+  orientationMode: "omnidirectional" | "horizontal",
+  frameWidth?: number,
+  frameHeight?: number
+): GuideTargetRect => {
+  if (orientationMode !== "horizontal") {
+    return GUIDE_TARGET_RECT;
+  }
+
+  if (
+    !frameWidth ||
+    !frameHeight ||
+    !Number.isFinite(frameWidth) ||
+    !Number.isFinite(frameHeight) ||
+    frameWidth <= 0 ||
+    frameHeight <= 0
+  ) {
+    return HORIZONTAL_FALLBACK_RECT;
+  }
+
+  const normWidth = GUIDE_TARGET_RECT.x2 - GUIDE_TARGET_RECT.x1;
+  const boxWidthPx = normWidth * frameWidth;
+  const boxHeightPx = boxWidthPx / ID1_ASPECT_RATIO;
+  const normHeight = Math.min(0.84, boxHeightPx / frameHeight);
+  const y1 = (1 - normHeight) / 2;
+
+  return {
+    x1: GUIDE_TARGET_RECT.x1,
+    y1,
+    x2: GUIDE_TARGET_RECT.x2,
+    y2: 1 - y1,
+  };
+};
+
 export const DEFAULT_SCALE_TOLERANCE = 0.12;
 export const MIN_SCALE_TOLERANCE = 0.01;
 export const MAX_SCALE_TOLERANCE = 0.5;

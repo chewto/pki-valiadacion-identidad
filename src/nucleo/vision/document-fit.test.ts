@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   assessDocumentFit,
   DEFAULT_SCALE_TOLERANCE,
+  getGuideTargetRect,
+  GUIDE_TARGET_RECT,
   normalizeScaleTolerance,
   NO_FIT,
 } from "./document-fit";
@@ -116,5 +118,16 @@ describe("document-fit", () => {
     expect(normalizeScaleTolerance("")).toBe(DEFAULT_SCALE_TOLERANCE);
     expect(normalizeScaleTolerance("0.001")).toBe(0.01);
     expect(normalizeScaleTolerance(0.9)).toBe(0.5);
+  });
+
+  it("calcula un recuadro horizontal centrado en frame vertical para modo horizontal", () => {
+    const rect = getGuideTargetRect("horizontal", 720, 1280);
+    const widthPx = (rect.x2 - rect.x1) * 720;
+    const heightPx = (rect.y2 - rect.y1) * 1280;
+    expect(widthPx).toBeGreaterThan(heightPx);
+    expect(widthPx / heightPx).toBeCloseTo(1.586, 2);
+    expect(getGuideTargetRect("omnidirectional", 720, 1280)).toEqual(
+      GUIDE_TARGET_RECT
+    );
   });
 });

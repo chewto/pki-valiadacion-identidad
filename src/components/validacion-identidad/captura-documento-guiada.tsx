@@ -6,7 +6,7 @@ import {
   type GuideSide,
 } from "../../nucleo/vision/document-model.config";
 import {
-  GUIDE_TARGET_RECT,
+  getGuideTargetRect,
   NO_FIT,
 } from "../../nucleo/vision/document-fit";
 import { useDocumentGuide } from "../../nucleo/hooks/use-document-guide";
@@ -144,11 +144,12 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
         ? " is-near"
         : ""
   }`;
+  const targetRect = getGuideTargetRect(orientationMode, videoWidth, videoHeight);
   const targetStyle = {
-    left: `${GUIDE_TARGET_RECT.x1 * 100}%`,
-    top: `${GUIDE_TARGET_RECT.y1 * 100}%`,
-    width: `${(GUIDE_TARGET_RECT.x2 - GUIDE_TARGET_RECT.x1) * 100}%`,
-    height: `${(GUIDE_TARGET_RECT.y2 - GUIDE_TARGET_RECT.y1) * 100}%`,
+    left: `${targetRect.x1 * 100}%`,
+    top: `${targetRect.y1 * 100}%`,
+    width: `${(targetRect.x2 - targetRect.x1) * 100}%`,
+    height: `${(targetRect.y2 - targetRect.y1) * 100}%`,
     "--guide-closeness": String(fit.closeness),
   } as CSSProperties;
 
@@ -159,25 +160,25 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
       left: 0,
       top: 0,
       right: 0,
-      height: `${GUIDE_TARGET_RECT.y1 * 100}%`,
+      height: `${targetRect.y1 * 100}%`,
     },
     bottom: {
       left: 0,
       bottom: 0,
       right: 0,
-      height: `${(1 - GUIDE_TARGET_RECT.y2) * 100}%`,
+      height: `${(1 - targetRect.y2) * 100}%`,
     },
     left: {
       left: 0,
-      top: `${GUIDE_TARGET_RECT.y1 * 100}%`,
-      width: `${GUIDE_TARGET_RECT.x1 * 100}%`,
-      height: `${(GUIDE_TARGET_RECT.y2 - GUIDE_TARGET_RECT.y1) * 100}%`,
+      top: `${targetRect.y1 * 100}%`,
+      width: `${targetRect.x1 * 100}%`,
+      height: `${(targetRect.y2 - targetRect.y1) * 100}%`,
     },
     right: {
       right: 0,
-      top: `${GUIDE_TARGET_RECT.y1 * 100}%`,
-      width: `${(1 - GUIDE_TARGET_RECT.x2) * 100}%`,
-      height: `${(GUIDE_TARGET_RECT.y2 - GUIDE_TARGET_RECT.y1) * 100}%`,
+      top: `${targetRect.y1 * 100}%`,
+      width: `${(1 - targetRect.x2) * 100}%`,
+      height: `${(targetRect.y2 - targetRect.y1) * 100}%`,
     },
   } as const;
   const guideText = isRunning

@@ -242,4 +242,30 @@ describe("document-guide", () => {
     expect(state.code).toBe("no_document");
     expect(state.hint).toContain("horizontal");
   });
+
+  it("pide mantener el teléfono en vertical en Honduras cuando el frame es horizontal", () => {
+    const state = buildGuideState({
+      ...baseInput(),
+      country: "HND",
+      tipoDocumento: "DNI",
+      frameWidth: 1280,
+      frameHeight: 720,
+      profile: {
+        containers: ["dni_anverso"],
+        required: [],
+        recommended: [],
+      },
+      detections: [
+        detection("dni_anverso", {
+          x1: 100,
+          y1: 100,
+          x2: 1100,
+          y2: 650,
+        }),
+      ],
+    });
+    expect(state.code).toBe("wrong_orientation");
+    expect(state.message).toContain("vertical");
+    expect(state.canCapture).toBe(false);
+  });
 });
