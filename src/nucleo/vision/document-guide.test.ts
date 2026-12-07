@@ -187,4 +187,59 @@ describe("document-guide", () => {
     expect(state.code).toBe("out_of_frame");
     expect(state.fit.state).toBe("unknown");
   });
+
+  it("permite orientación vertical en Colombia (omnidireccional)", () => {
+    const state = buildGuideState({
+      ...baseInput(),
+      country: "COL",
+      detections: [
+        detection("CEDULA_CIUDADANIA_FRONTAL", {
+          x1: 200,
+          y1: 80,
+          x2: 800,
+          y2: 920,
+        }),
+      ],
+    });
+    expect(state.code).not.toBe("wrong_orientation");
+  });
+
+  it("exige orientación horizontal en Honduras cuando la caja es vertical", () => {
+    const state = buildGuideState({
+      ...baseInput(),
+      country: "HND",
+      tipoDocumento: "DNI",
+      profile: {
+        containers: ["dni_anverso"],
+        required: [],
+        recommended: [],
+      },
+      detections: [
+        detection("dni_anverso", {
+          x1: 250,
+          y1: 80,
+          x2: 750,
+          y2: 920,
+        }),
+      ],
+    });
+    expect(state.code).toBe("wrong_orientation");
+    expect(state.canCapture).toBe(false);
+  });
+
+  it("indica orientación horizontal en Honduras cuando no detecta documento", () => {
+    const state = buildGuideState({
+      ...baseInput(),
+      country: "HND",
+      tipoDocumento: "DNI",
+      profile: {
+        containers: ["dni_anverso"],
+        required: [],
+        recommended: [],
+      },
+      detections: [],
+    });
+    expect(state.code).toBe("no_document");
+    expect(state.hint).toContain("horizontal");
+  });
 });

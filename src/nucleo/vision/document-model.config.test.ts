@@ -3,6 +3,7 @@ import {
   COLOMBIA_LABELS,
   HONDURAS_LABELS,
   getCountryModelFile,
+  getCountryOrientationMode,
   getGuideProfile,
   getModelUrl,
   isDocumentGuideSupported,
@@ -55,5 +56,11 @@ describe("document-model.config", () => {
     expect(isDocumentGuideSupported("HND", "DNI", "anverso")).toBe(true);
     expect(isDocumentGuideSupported("HND", "PASAPORTE", "anverso")).toBe(false);
     expect(isDocumentGuideSupported("HND", "pasaporte", "anverso")).toBe(false);
+  });
+
+  it("expone el modo de orientación esperado por país", () => {
+    expect(getCountryOrientationMode("COL")).toBe("omnidirectional");
+    expect(getCountryOrientationMode("HND")).toBe("horizontal");
+    expect(getCountryOrientationMode("PER")).toBe("omnidirectional");
   });
 });

@@ -3,6 +3,21 @@ import { normalizeScaleTolerance } from "./document-fit";
 
 export type DocumentCountry = "COL" | "HND";
 
+export type DocumentOrientationMode = "omnidirectional" | "horizontal";
+
+/**
+ * Orientación esperada del documento por país.
+ * Temporal para HND mientras el modelo no soporte detección omnidireccional;
+ * cambiar a "omnidirectional" tras el reentrenamiento.
+ */
+export const COUNTRY_ORIENTATION_MODE: Record<
+  DocumentCountry,
+  DocumentOrientationMode
+> = {
+  COL: "omnidirectional",
+  HND: "horizontal",
+};
+
 export type GuideSide = "anverso" | "reverso";
 
 export interface GuideSideProfile {
@@ -299,6 +314,13 @@ export const normalizeDocumentType = (value?: string): string =>
 
 export const isDocumentCountry = (value: string): value is DocumentCountry =>
   value === "COL" || value === "HND";
+
+export const getCountryOrientationMode = (
+  country: string
+): DocumentOrientationMode =>
+  isDocumentCountry(country)
+    ? COUNTRY_ORIENTATION_MODE[country]
+    : "omnidirectional";
 
 export const getCountryModelFile = (
   country: string

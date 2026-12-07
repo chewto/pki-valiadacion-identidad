@@ -2,6 +2,7 @@ import type { GuideSideProfile } from "./document-model.config";
 import {
   DOCUMENT_CONTAINERS,
   FIELD_DISPLAY_NAMES,
+  getCountryOrientationMode,
   GUIDE_SCALE_TOLERANCE,
   GUIDE_THRESHOLDS,
   isDocumentCountry,
@@ -28,6 +29,7 @@ export type GuideCode =
   | "wrong_side"
   | "wrong_document"
   | "multiple_documents"
+  | "wrong_orientation"
   | "out_of_frame"
   | "too_far"
   | "too_close"
@@ -203,10 +205,14 @@ export const buildGuideState = (input: GuideInput): GuideState => {
       };
     }
 
+    const orientationMode = getCountryOrientationMode(country);
     return {
       code: "no_document",
       message: "Coloca el documento dentro del marco.",
-      hint: "Muestra el documento completo, sin taparlo con los dedos.",
+      hint:
+        orientationMode === "horizontal"
+          ? "Coloca el documento en posición horizontal dentro del recuadro."
+          : "Muestra el documento completo, sin taparlo con los dedos.",
       canCapture: false,
       missing: [],
       detectedLabels,
@@ -229,11 +235,31 @@ export const buildGuideState = (input: GuideInput): GuideState => {
   }
 
   const union = getUnionBox(expectedDetections);
+  const orientationMode = getCountryOrientationMode(country);
   if (!union) {
     return {
       code: "no_document",
       message: "Coloca el documento dentro del marco.",
-      hint: "Muestra el documento completo, sin taparlo con los dedos.",
+      hint:
+        orientationMode === "horizontal"
+          ? "Coloca el documento en posición horizontal dentro del recuadro."
+          : "Muestra el documento completo, sin taparlo con los dedos.",
+      canCapture: false,
+      missing: [],
+      detectedLabels,
+      fit: NO_FIT,
+      containerBoxes,
+    };
+  }
+
+  if (
+    orientationMode === "horizontal" &&
+    union.x2 - union.x1 < union.y2 - union.y1
+  ) {
+    return {
+      code: "wrong_orientation",
+      message: "Gira el documento a horizontal.",
+      hint: "Coloca el documento en posición horizontal dentro del recuadro.",
       canCapture: false,
       missing: [],
       detectedLabels,

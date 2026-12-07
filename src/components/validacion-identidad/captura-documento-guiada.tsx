@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { Spinner } from "reactstrap";
 import {
+  getCountryOrientationMode,
   isDocumentGuideSupported,
   type GuideSide,
 } from "../../nucleo/vision/document-model.config";
@@ -53,6 +54,7 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
   fallback = null,
 }) => {
   const guideSupported = isDocumentGuideSupported(country, tipoDocumento, lado);
+  const orientationMode = getCountryOrientationMode(country);
 
   useEffect(() => {
     if (!guideSupported) {
@@ -262,7 +264,11 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
               )}
             </div>
             <div className="document-guide-badge">
-              {isCapturing ? "Procesando..." : "Guía activa"}
+              {isCapturing
+                ? "Procesando..."
+                : orientationMode === "horizontal"
+                  ? "Guía activa · Horizontal"
+                  : "Guía activa"}
             </div>
             {isRunning && (showAssistWarning || (detectionOnly && showManualFallback)) && (
               <div className="document-guide-fallback" role="status" aria-live="polite">
