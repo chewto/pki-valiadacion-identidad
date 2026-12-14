@@ -63,8 +63,11 @@ const createModel = (country: string) => ({
   fileName: `${country}.onnx`,
   labels: ["LABEL"] as readonly string[],
   inputSize: 640,
-  modelBytes: new ArrayBuffer(8),
+  modelBlob: new Blob(["model"]),
   sha256: null,
+  source: "network" as const,
+  persisted: true,
+  backend: "idb" as const,
 });
 
 describe("document-vision.service", () => {

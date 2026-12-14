@@ -41,20 +41,43 @@ const initSession = async (
   ort.env.wasm.numThreads = 1;
   ort.env.wasm.simd = true;
 
+  const modelBytes =
+    message.modelBytes instanceof Blob
+      ? await message.modelBytes.arrayBuffer()
+      : message.modelBytes;
+
+  const createSession = (executionProviders: ("webgpu" | "wasm")[]) =>
+    ort.InferenceSession.create(modelBytes, {
+      executionProviders,
+      graphOptimizationLevel: "all",
+    });
+
+  /**
+   * Los modelos INT8 QDQ pueden crear la sesión WebGPU pero fallar al
+   * compilar/ejecutar algún nodo. Un warmup barato detecta ese caso y permite
+   * caer a WASM antes de empezar a procesar frames.
+   */
+  const warmup = async (candidate: ort.InferenceSession): Promise<void> => {
+    const candidateInput = candidate.inputNames[0] ?? "images";
+    const zeros = new Float32Array(3 * inputSize * inputSize);
+    await candidate.run({
+      [candidateInput]: new ort.Tensor("float32", zeros, [
+        1,
+        3,
+        inputSize,
+        inputSize,
+      ]),
+    });
+  };
+
   try {
-    session = await ort.InferenceSession.create(message.modelBytes, {
-      executionProviders: ["webgpu", "wasm"],
-      graphOptimizationLevel: "all",
-    });
-    provider =
-      typeof navigator !== "undefined" && "gpu" in navigator
-        ? "webgpu"
-        : "wasm";
+    const candidate = await createSession(["webgpu", "wasm"]);
+    await warmup(candidate);
+    session = candidate;
+    provider = "webgpu";
   } catch {
-    session = await ort.InferenceSession.create(message.modelBytes, {
-      executionProviders: ["wasm"],
-      graphOptimizationLevel: "all",
-    });
+    session = await createSession(["wasm"]);
+    await warmup(session);
     provider = "wasm";
   }
 

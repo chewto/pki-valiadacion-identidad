@@ -15,7 +15,7 @@ export interface DetectorFrameResult {
 }
 
 export interface DetectorInitOptions {
-  modelBytes: ArrayBuffer;
+  modelBytes: ArrayBuffer | Blob;
   labels: readonly string[];
   inputSize: number;
   wasmPaths: DetectorWasmPaths;
@@ -85,7 +85,10 @@ export class DocumentDetectorClient {
         wasmPaths: options.wasmPaths,
       };
 
-      this.worker?.postMessage(message, [options.modelBytes]);
+      this.worker?.postMessage(
+        message,
+        options.modelBytes instanceof ArrayBuffer ? [options.modelBytes] : []
+      );
     });
   }
 

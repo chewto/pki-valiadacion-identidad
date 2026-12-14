@@ -2,6 +2,8 @@ import { normalizeScaleTolerance } from "./document-fit";
 
 export type DocumentCountry = "COL" | "HND";
 
+export type DocumentModelPrecision = "fp32" | "int8";
+
 export type GuideSide = "anverso" | "reverso";
 
 export interface GuideSideProfile {
@@ -47,9 +49,28 @@ export const DOCUMENT_MODEL_BASE_URL = normalizeModelBase(
     : DEFAULT_DOCUMENT_MODEL_BASE_URL
 );
 
-export const COUNTRY_MODEL_FILE: Record<DocumentCountry, string> = {
-  COL: "colombia-v0.1.onnx",
-  HND: "honduras-v0.1.onnx",
+const configuredPrecision = import.meta.env.VITE_DOCUMENT_MODEL_PRECISION;
+
+/**
+ * Precisión del ONNX descargado. Por defecto FP32; las pruebas pueden usar
+ * `VITE_DOCUMENT_MODEL_PRECISION=int8` para bajar a ~20 MB (Colombia) o
+ * ~29 MB (Honduras).
+ */
+export const DOCUMENT_MODEL_PRECISION: DocumentModelPrecision =
+  configuredPrecision === "int8" ? "int8" : "fp32";
+
+export const COUNTRY_MODEL_FILE: Record<
+  DocumentModelPrecision,
+  Record<DocumentCountry, string>
+> = {
+  fp32: {
+    COL: "colombia-v0.1.onnx",
+    HND: "honduras-v0.1.onnx",
+  },
+  int8: {
+    COL: "colombia-v0.1-int8.onnx",
+    HND: "honduras-v0.1-int8.onnx",
+  },
 };
 
 /**
@@ -127,16 +148,24 @@ export const FALLBACK_LABELS: Record<DocumentCountry, readonly string[]> = {
 /**
  * Metadatos de respaldo: el repo de Hugging Face puede no incluir
  * `metadata.json`, pero estos valores corresponden a los ONNX publicados.
- * Se usan para validar tamaño/hash cuando el manifiesto no está disponible.
+ * Se indexan por nombre de archivo para soportar FP32 e INT8 en paralelo.
  */
-export const FALLBACK_MODEL_SHA256: Record<DocumentCountry, string> = {
-  COL: "d3b3e7d01e384e7b558f936b22148303cff722a53c4d670e24fbadd04a3333f3",
-  HND: "66bab653b1dcc0dff828fe8b02da9adb9641a5a7c4e7d5797e206206460f3d70",
+export const FALLBACK_MODEL_SHA256: Record<string, string> = {
+  "colombia-v0.1.onnx":
+    "d3b3e7d01e384e7b558f936b22148303cff722a53c4d670e24fbadd04a3333f3",
+  "colombia-v0.1-int8.onnx":
+    "4496904a50ec0b57002ec1992fa27c5d0a75535ae7a68ddcacb9624adf5168a7",
+  "honduras-v0.1.onnx":
+    "66bab653b1dcc0dff828fe8b02da9adb9641a5a7c4e7d5797e206206460f3d70",
+  "honduras-v0.1-int8.onnx":
+    "fd0f1240f6a2aee10d0d5fcf7f67c3be09ba635968fe0f260cf013075245ba85",
 };
 
-export const FALLBACK_MODEL_BYTES: Record<DocumentCountry, number> = {
-  COL: 80838806,
-  HND: 101510750,
+export const FALLBACK_MODEL_BYTES: Record<string, number> = {
+  "colombia-v0.1.onnx": 80838806,
+  "colombia-v0.1-int8.onnx": 21253323,
+  "honduras-v0.1.onnx": 101510750,
+  "honduras-v0.1-int8.onnx": 30639110,
 };
 
 export const GUIDE_THRESHOLDS: GuideThresholds = {
@@ -281,10 +310,15 @@ export const isDocumentCountry = (value: string): value is DocumentCountry =>
   value === "COL" || value === "HND";
 
 export const getCountryModelFile = (
-  country: string
-): { country: DocumentCountry; fileName: string } | null => {
+  country: string,
+  precision: DocumentModelPrecision = DOCUMENT_MODEL_PRECISION
+): { country: DocumentCountry; fileName: string; precision: DocumentModelPrecision } | null => {
   if (!isDocumentCountry(country)) return null;
-  return { country, fileName: COUNTRY_MODEL_FILE[country] };
+  return {
+    country,
+    fileName: COUNTRY_MODEL_FILE[precision][country],
+    precision,
+  };
 };
 
 export const getModelUrl = (country: string): string | null => {

@@ -28,6 +28,11 @@ export interface DocumentVisionSnapshot {
   progress: number;
   error: string | null;
   provider: string | null;
+  /** De dónde salió el modelo en esta carga. */
+  source: "disk" | "network" | null;
+  /** false si el navegador no pudo guardar el modelo. */
+  persisted: boolean | null;
+  storage: "idb" | "memory" | null;
 }
 
 export interface DocumentVisionSession {
@@ -45,6 +50,9 @@ const initialState: DocumentVisionSnapshot = {
   progress: 0,
   error: null,
   provider: null,
+  source: null,
+  persisted: null,
+  storage: null,
 };
 
 let snapshot: DocumentVisionSnapshot = initialState;
@@ -132,6 +140,9 @@ export const ensureDocumentVision = (
       progress: 0,
       error: SUPPORT_ERROR,
       provider: null,
+      source: null,
+      persisted: null,
+      storage: null,
     });
     return Promise.reject(new Error(SUPPORT_ERROR));
   }
@@ -147,6 +158,9 @@ export const ensureDocumentVision = (
     progress: 0,
     error: null,
     provider: null,
+    source: null,
+    persisted: null,
+    storage: null,
   });
 
   const load = (async (): Promise<DocumentVisionSession> => {
@@ -165,11 +179,17 @@ export const ensureDocumentVision = (
         throw new Error("La carga del modelo fue reemplazada.");
       }
 
-      update({ phase: "initializing", progress: 1 });
+      update({
+        phase: "initializing",
+        progress: 1,
+        source: model.source,
+        persisted: model.persisted,
+        storage: model.backend,
+      });
 
       client = new DocumentDetectorClient();
       await client.init({
-        modelBytes: model.modelBytes,
+        modelBytes: model.modelBlob,
         labels: model.labels,
         inputSize: model.inputSize,
         wasmPaths: getDocumentWasmPaths(),
@@ -188,6 +208,9 @@ export const ensureDocumentVision = (
         progress: 1,
         error: null,
         provider,
+        source: model.source,
+        persisted: model.persisted,
+        storage: model.backend,
       });
       return session;
     } catch (error) {
@@ -233,6 +256,9 @@ export const retryDocumentVision = (): Promise<DocumentVisionSession> | null => 
     progress: 0,
     error: null,
     provider: null,
+    source: null,
+    persisted: null,
+    storage: null,
   });
 
   return ensureDocumentVision(country);

@@ -171,7 +171,7 @@ export const useDocumentReader = ({
         const detector = new DocumentDetectorClient();
         detectorRef.current = detector;
         await detector.init({
-          modelBytes: model.modelBytes,
+          modelBytes: model.modelBlob,
           labels: model.labels,
           inputSize: model.inputSize,
           wasmPaths: getDocumentWasmPaths(),

@@ -7,6 +7,15 @@ import {
   getModelUrl,
   type DocumentCountry,
 } from "./document-model.config";
+import {
+  buildModelKey,
+  getDocumentModelStore,
+  readLegacyCachedModel,
+  requestPersistentStorage,
+  type DocumentModelBackend,
+  type DocumentModelStore,
+  type StoredModelRecord,
+} from "./document-model.store";
 
 export interface DocumentModelManifestEntry {
   sha256?: string;
@@ -21,23 +30,33 @@ interface DocumentModelManifest {
   models?: Record<string, DocumentModelManifestEntry>;
 }
 
+export type DocumentModelSource = "disk" | "network";
+
 export interface LoadedDocumentModel {
   country: DocumentCountry;
   fileName: string;
   labels: readonly string[];
   inputSize: number;
-  modelBytes: ArrayBuffer;
+  /**
+   * El modelo se entrega como `Blob` para no copiar ~80 MB en el hilo
+   * principal: el worker lo convierte a `ArrayBuffer` una sola vez.
+   */
+  modelBlob: Blob;
   sha256: string | null;
+  source: DocumentModelSource;
+  persisted: boolean;
+  backend: DocumentModelBackend;
 }
 
 export interface LoadModelOptions {
   onProgress?: (progress: number) => void;
   signal?: AbortSignal;
+  /** Inyectable en pruebas. */
+  store?: DocumentModelStore;
 }
 
-const CACHE_NAME = "document-models-v1";
-
 let manifestPromise: Promise<DocumentModelManifest | null> | null = null;
+const legacyAttemptedUrls = new Set<string>();
 
 const labelsFromNames = (
   names: Record<string, string> | undefined
@@ -77,42 +96,46 @@ const toHex = (buffer: ArrayBuffer): string =>
     .map((value) => value.toString(16).padStart(2, "0"))
     .join("");
 
-const sha256 = async (buffer: ArrayBuffer): Promise<string | null> => {
+const blobToArrayBuffer = (blob: Blob): Promise<ArrayBuffer> => {
+  if (typeof blob.arrayBuffer === "function") {
+    return blob.arrayBuffer();
+  }
+  return new Promise((resolve, reject) => {
+    if (typeof FileReader === "undefined") {
+      reject(new Error("El navegador no puede leer el modelo descargado."));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        resolve(reader.result);
+      } else {
+        reject(new Error("No se pudo leer el modelo descargado."));
+      }
+    };
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("No se pudo leer el modelo descargado."));
+    reader.readAsArrayBuffer(blob);
+  });
+};
+
+const sha256 = async (blob: Blob): Promise<string | null> => {
   if (typeof crypto === "undefined" || !crypto.subtle) return null;
   try {
-    const digest = await crypto.subtle.digest("SHA-256", buffer);
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      await blobToArrayBuffer(blob)
+    );
     return toHex(digest);
   } catch {
     return null;
   }
 };
 
-const openModelCache = async (): Promise<Cache | null> => {
-  if (typeof caches === "undefined") return null;
-  try {
-    return await caches.open(CACHE_NAME);
-  } catch {
-    return null;
-  }
-};
-
-const fetchModelBytes = async (
+const fetchModelBlob = async (
   url: string,
   options: LoadModelOptions
-): Promise<Uint8Array> => {
-  const cache = await openModelCache();
-  if (cache) {
-    try {
-      const cached = await cache.match(url);
-      if (cached) {
-        options.onProgress?.(1);
-        return new Uint8Array(await cached.arrayBuffer());
-      }
-    } catch {
-      // Si la caché falla, seguimos con la red.
-    }
-  }
-
+): Promise<Blob> => {
   const response = await fetch(url, {
     mode: "cors",
     signal: options.signal,
@@ -127,30 +150,20 @@ const fetchModelBytes = async (
   }
 
   const total = Number(response.headers.get("content-length") ?? 0);
+
   if (!response.body) {
-    const buffer = new Uint8Array(await response.arrayBuffer());
+    const blob = await response.blob();
     options.onProgress?.(1);
-    if (cache) {
-      try {
-        await cache.put(url, new Response(buffer));
-      } catch {
-        // La caché es opcional.
-      }
-    }
-    return buffer;
+    return blob;
   }
 
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let received = 0;
-  let reading = true;
 
-  while (reading) {
+  for (;;) {
     const { done, value } = await reader.read();
-    if (done) {
-      reading = false;
-      break;
-    }
+    if (done) break;
     if (value) {
       chunks.push(value);
       received += value.byteLength;
@@ -160,24 +173,19 @@ const fetchModelBytes = async (
     }
   }
 
-  const combined = new Uint8Array(received);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
   options.onProgress?.(1);
 
-  if (cache) {
-    try {
-      await cache.put(url, new Response(combined.slice()));
-    } catch {
-      // La cuota de la caché puede estar llena.
-    }
-  }
+  // `Blob` evita el `Uint8Array` combinado + `buffer.slice()` de la versión
+  // anterior y permite enviarlo al worker sin transferencia.
+  const blob = new Blob(chunks);
+  chunks.length = 0;
+  return blob;
+};
 
-  return combined;
+const readLegacyBlobOnce = async (url: string): Promise<Blob | null> => {
+  if (legacyAttemptedUrls.has(url)) return null;
+  legacyAttemptedUrls.add(url);
+  return readLegacyCachedModel(url);
 };
 
 const resolveInputSize = (
@@ -205,6 +213,43 @@ const resolveLabels = (
   return FALLBACK_LABELS[country];
 };
 
+const buildLoadedModel = (
+  config: { country: DocumentCountry; fileName: string },
+  entry: DocumentModelManifestEntry,
+  blob: Blob,
+  source: DocumentModelSource,
+  persisted: boolean,
+  hash: string | null,
+  backend: DocumentModelBackend
+): LoadedDocumentModel => ({
+  country: config.country,
+  fileName: config.fileName,
+  labels: resolveLabels(config.country, entry),
+  inputSize: resolveInputSize(entry),
+  modelBlob: blob,
+  sha256: hash,
+  source,
+  persisted,
+  backend,
+});
+
+const buildRecord = (
+  config: { country: DocumentCountry; fileName: string },
+  key: string,
+  blob: Blob,
+  hash: string | null,
+  url: string
+): StoredModelRecord => ({
+  key,
+  country: config.country,
+  fileName: config.fileName,
+  sha256: hash,
+  size: blob.size,
+  blob,
+  url,
+  savedAt: Date.now(),
+});
+
 export const loadDocumentModel = async (
   country: string,
   options: LoadModelOptions = {}
@@ -214,15 +259,15 @@ export const loadDocumentModel = async (
     throw new Error(`No hay modelo configurado para el país ${country}.`);
   }
 
+  const store = options.store ?? getDocumentModelStore();
   const manifest = await fetchManifest();
   const manifestEntry = manifest?.models?.[config.fileName];
-  const entry: DocumentModelManifestEntry | undefined =
-    manifestEntry ?? {
-      sha256: FALLBACK_MODEL_SHA256[config.country],
-      bytes: FALLBACK_MODEL_BYTES[config.country],
-    };
-  const configuredUrl = getModelUrl(country);
+  const entry: DocumentModelManifestEntry = manifestEntry ?? {
+    sha256: FALLBACK_MODEL_SHA256[config.fileName],
+    bytes: FALLBACK_MODEL_BYTES[config.fileName],
+  };
 
+  const configuredUrl = getModelUrl(country);
   if (!configuredUrl) {
     throw new Error(`No hay URL de modelo configurada para ${country}.`);
   }
@@ -232,43 +277,134 @@ export const loadDocumentModel = async (
     typeof window !== "undefined" ? window.location.href : "http://localhost/"
   ).toString();
 
-  const bytes = await fetchModelBytes(modelUrl, options);
-  const buffer = bytes.buffer.slice(
-    bytes.byteOffset,
-    bytes.byteOffset + bytes.byteLength
+  const expectedSha =
+    typeof entry.sha256 === "string" ? entry.sha256.toLowerCase() : null;
+  const expectedBytes =
+    typeof entry.bytes === "number" && entry.bytes > 0 ? entry.bytes : null;
+  const key = buildModelKey(
+    config.country,
+    config.fileName,
+    expectedSha,
+    expectedBytes
   );
+  const verifyNetwork = import.meta.env.VITE_DOCUMENT_MODEL_VERIFY_HASH !== "false";
+  const verifyCached = import.meta.env.VITE_DOCUMENT_MODEL_VERIFY_CACHED_HASH === "true";
 
-  if (entry?.bytes && buffer.byteLength !== entry.bytes) {
+  const stored = await store.read(key);
+  if (stored) {
+    const sizeMatches =
+      expectedBytes === null || stored.size === expectedBytes;
+    const hashMatches =
+      expectedSha === null || stored.sha256 === expectedSha;
+
+    if (sizeMatches && hashMatches) {
+      const cachedHash =
+        verifyCached && expectedSha
+          ? await sha256(stored.blob)
+          : stored.sha256;
+
+      if (!expectedSha || cachedHash === null || cachedHash === expectedSha) {
+        options.onProgress?.(1);
+        await store.pruneCountry(config.country, key);
+        return buildLoadedModel(
+          config,
+          entry,
+          stored.blob,
+          "disk",
+          true,
+          cachedHash,
+          store.backend
+        );
+      }
+    }
+
+    // Registro corrupto o de otra versión: se descarta y se vuelve a descargar.
+    await store.remove(key);
+  }
+
+  const legacyBlob = await readLegacyBlobOnce(modelUrl);
+  if (legacyBlob) {
+    const legacyHash =
+      verifyNetwork && expectedSha ? await sha256(legacyBlob) : null;
+    const sizeMatches =
+      expectedBytes === null || legacyBlob.size === expectedBytes;
+    const hashMatches =
+      !verifyNetwork ||
+      !expectedSha ||
+      legacyHash === null ||
+      legacyHash === expectedSha;
+
+    if (sizeMatches && hashMatches) {
+      const record = buildRecord(
+        config,
+        key,
+        legacyBlob,
+        legacyHash ?? expectedSha,
+        modelUrl
+      );
+      const persisted = await store.write(record);
+      options.onProgress?.(1);
+      await store.pruneCountry(config.country, key);
+      return buildLoadedModel(
+        config,
+        entry,
+        legacyBlob,
+        "disk",
+        persisted,
+        record.sha256,
+        store.backend
+      );
+    }
+  }
+
+  // El pedido de persistencia es opcional y no debe bloquear la descarga.
+  void requestPersistentStorage();
+
+  const blob = await fetchModelBlob(modelUrl, options);
+
+  if (expectedBytes !== null && blob.size !== expectedBytes) {
     throw new Error(
-      `El modelo descargado tiene un tamaño inesperado (${buffer.byteLength} bytes).`
+      `El modelo descargado tiene un tamaño inesperado (${blob.size} bytes).`
     );
   }
 
-  let hashCode: string | null = null;
-  const shouldVerify =
-    import.meta.env.VITE_DOCUMENT_MODEL_VERIFY_HASH !== "false";
+  if (options.signal?.aborted) {
+    throw new DOMException("La carga del modelo fue cancelada.", "AbortError");
+  }
 
-  if (shouldVerify && entry?.sha256) {
-    hashCode = await sha256(buffer);
-    if (hashCode && hashCode !== entry.sha256.toLowerCase()) {
-      try {
-        const cache = await openModelCache();
-        await cache?.delete(modelUrl);
-      } catch {
-        // La caché es opcional.
-      }
+  let hashCode: string | null = null;
+  if (verifyNetwork && expectedSha) {
+    hashCode = await sha256(blob);
+    if (hashCode && hashCode !== expectedSha) {
       throw new Error(
         "El hash del modelo no coincide con el manifiesto. Se canceló la carga."
       );
     }
   }
 
-  return {
-    country: config.country,
-    fileName: config.fileName,
-    labels: resolveLabels(config.country, entry),
-    inputSize: resolveInputSize(entry),
-    modelBytes: buffer,
-    sha256: hashCode,
-  };
+  const record = buildRecord(
+    config,
+    key,
+    blob,
+    hashCode ?? expectedSha,
+    modelUrl
+  );
+  const persisted = await store.write(record);
+  await store.pruneCountry(config.country, key);
+
+  return buildLoadedModel(
+    config,
+    entry,
+    blob,
+    "network",
+    persisted,
+    record.sha256,
+    store.backend
+  );
+};
+
+/** Solo para pruebas: limpia el manifiesto y la migración ya intentada. */
+export const __resetDocumentModelLoaderForTests = (): void => {
+  manifestPromise = null;
+  legacyAttemptedUrls.clear();
 };

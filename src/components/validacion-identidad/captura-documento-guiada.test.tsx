@@ -105,7 +105,7 @@ describe("CapturaDocumentoGuiada", () => {
     renderGuide();
 
     expect(screen.getByText("Descargando el modelo...")).toBeTruthy();
-    expect(screen.getByText(/~77 MB/)).toBeTruthy();
+    expect(screen.getByText(/~81 MB/)).toBeTruthy();
 
     const progressBar = modelProgressBar();
     expect(progressBar).toBeTruthy();

@@ -1,6 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { CapturaDocumentoGuiada } from "@components/validacion-identidad/captura-documento-guiada";
+import { useDocumentVision } from "@nucleo/hooks/use-document-vision";
+import {
+  clearStoredDocumentModels,
+  estimateStorage,
+  type StorageEstimateInfo,
+} from "@nucleo/vision/document-model.store";
 import type { GuideSide } from "@nucleo/vision/document-model.config";
 
 const DOCUMENT_OPTIONS = {
@@ -8,11 +14,44 @@ const DOCUMENT_OPTIONS = {
   HND: ["DNI"],
 } as const;
 
+const formatBytes = (bytes: number): string =>
+  `${(bytes / 1_000_000).toFixed(1)} MB`;
+
+const sourceLabel = (source: "disk" | "network" | null): string =>
+  source === "disk"
+    ? "caché del navegador"
+    : source === "network"
+      ? "descarga desde el CDN"
+      : "—";
+
 const TestDocumentoVision: React.FC = () => {
   const [country, setCountry] = useState<"COL" | "HND">("COL");
   const [tipoDocumento, setTipoDocumento] = useState("CEDULA DE CIUDADANIA");
   const [lado, setLado] = useState<GuideSide>("anverso");
   const [captures, setCaptures] = useState<string[]>([]);
+  const vision = useDocumentVision();
+  const [storageInfo, setStorageInfo] = useState<StorageEstimateInfo | null>(
+    null
+  );
+  const [storageMessage, setStorageMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void estimateStorage().then((info) => {
+      if (active) setStorageInfo(info);
+    });
+    return () => {
+      active = false;
+    };
+  }, [storageMessage]);
+
+  const handleClearStorage = async () => {
+    await clearStoredDocumentModels();
+    setStorageInfo(await estimateStorage());
+    setStorageMessage(
+      "Modelo guardado borrado. La sesión activa sigue usando el modelo en memoria."
+    );
+  };
 
   return (
     <div className="max-w-2xl mx-auto my-6 px-4">
@@ -27,6 +66,36 @@ const TestDocumentoVision: React.FC = () => {
       >
         Abrir lector de etiquetas y recortes →
       </Link>
+
+      <div className="mb-4 rounded-lg border border-slate-200 p-3 text-sm text-slate-700">
+        <p className="font-semibold mb-1">Almacenamiento del modelo</p>
+        <p>Origen de esta carga: {sourceLabel(vision.source)}</p>
+        <p>
+          Guardado:{" "}
+          {vision.persisted === true
+            ? "sí"
+            : vision.persisted === false
+              ? "no"
+              : "—"}
+          {vision.storage ? ` · backend: ${vision.storage}` : ""}
+        </p>
+        {storageInfo && (
+          <p>
+            Uso del origen: {formatBytes(storageInfo.usage)} de{" "}
+            {formatBytes(storageInfo.quota)}
+          </p>
+        )}
+        {storageMessage && <p>{storageMessage}</p>}
+        <button
+          type="button"
+          className="mt-2 rounded border border-slate-300 px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          onClick={() => {
+            void handleClearStorage();
+          }}
+        >
+          Borrar modelo guardado
+        </button>
+      </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-4">
         <label className="text-sm font-semibold text-slate-700">

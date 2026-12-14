@@ -1,6 +1,10 @@
 import { useState, type CSSProperties } from "react";
 import { Spinner } from "reactstrap";
-import type { GuideSide } from "../../nucleo/vision/document-model.config";
+import {
+  FALLBACK_MODEL_BYTES,
+  getCountryModelFile,
+  type GuideSide,
+} from "../../nucleo/vision/document-model.config";
 import {
   GUIDE_TARGET_RECT,
   NO_FIT,
@@ -24,8 +28,13 @@ interface Props {
   detectionOnly?: boolean;
 }
 
-const modelSizeLabel = (country: string): string =>
-  country === "HND" ? "~97 MB" : "~77 MB";
+const modelSizeLabel = (country: string): string => {
+  const fileName = getCountryModelFile(country)?.fileName;
+  const bytes = fileName ? FALLBACK_MODEL_BYTES[fileName] : undefined;
+  return typeof bytes === "number"
+    ? `~${Math.round(bytes / 1_000_000)} MB`
+    : "modelo";
+};
 
 export const CapturaDocumentoGuiada: React.FC<Props> = ({
   country,
@@ -174,7 +183,9 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
                 {isModelDownloading
                   ? "Descargando el modelo..."
                   : isModelInitializing
-                    ? "Preparando el motor de visión..."
+                    ? vision.source === "disk"
+                      ? "Modelo guardado en este navegador"
+                      : "Preparando el motor de visión..."
                     : "Preparando la cámara..."}
               </p>
 
@@ -206,9 +217,18 @@ export const CapturaDocumentoGuiada: React.FC<Props> = ({
                 {isModelDownloading
                   ? `${progressPercent}% · ${modelSizeLabel(country)} · Solo se descarga una vez.`
                   : isModelInitializing
-                    ? "El modelo ya está descargado, estamos activando la detección."
+                    ? vision.source === "disk"
+                      ? "El modelo se cargó desde este navegador; no se volvió a descargar."
+                      : "El modelo ya está descargado, estamos activando la detección."
                     : "En un momento podrás alinear el documento."}
               </p>
+
+              {(vision.storage === "memory" || vision.persisted === false) && (
+                <p className="document-guide-hint">
+                  No pudimos guardar el modelo en este navegador; si recargas la
+                  página, se descargará de nuevo.
+                </p>
+              )}
             </div>
           </div>
         </section>

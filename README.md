@@ -37,20 +37,24 @@ guiar al usuario en tiempo real y marcar los campos que ya se ven.
 
 | País | Archivo | Clases | Entrada | Salida |
 |---|---|---|---|---|
-| Colombia | `colombia-v0.1.onnx` | 33 | `1×3×640×640` | `[1,37,8400]` |
-| Honduras | `honduras-v0.1.onnx` | 18 | `1×3×640×640` | `[1,22,8400]` |
+| Colombia | `colombia-v0.1.onnx` (FP32, default) | 33 | `1×3×640×640` | `[1,37,8400]` |
+| Colombia | `colombia-v0.1-int8.onnx` (pruebas, ~20–25 MB) | 33 | `1×3×640×640` | `[1,37,8400]` |
+| Honduras | `honduras-v0.1.onnx` (FP32, default) | 18 | `1×3×640×640` | `[1,22,8400]` |
+| Honduras | `honduras-v0.1-int8.onnx` (pruebas, ~29 MB) | 18 | `1×3×640×640` | `[1,22,8400]` |
 
 Se sirven desde Hugging Face y el repositorio debe ser **público**:
 
 ```text
 https://huggingface.co/chuito1503/noaexport-modelos/resolve/main/colombia-v0.1.onnx
+https://huggingface.co/chuito1503/noaexport-modelos/resolve/main/colombia-v0.1-int8.onnx
 https://huggingface.co/chuito1503/noaexport-modelos/resolve/main/honduras-v0.1.onnx
+https://huggingface.co/chuito1503/noaexport-modelos/resolve/main/honduras-v0.1-int8.onnx
 https://huggingface.co/chuito1503/noaexport-modelos/resolve/main/metadata.json
 ```
 
 Los enlaces `/blob/main/...` no sirven el binario; se usa `/resolve/main/...`.
 El `metadata.json` es opcional: si no está publicado, la app usa los labels,
-tamaños y hashes de respaldo que coinciden con estos dos ONNX.
+tamaños y hashes de respaldo que coinciden con los ONNX publicados.
 
 ### Variables de entorno
 
@@ -58,7 +62,9 @@ tamaños y hashes de respaldo que coinciden con estos dos ONNX.
 VITE_DOCUMENT_GUIDE_ENABLED=true
 VITE_DOCUMENT_GUIDE_SCALE_TOLERANCE=0.12
 VITE_DOCUMENT_MODEL_BASE_URL=https://huggingface.co/chuito1503/noaexport-modelos/resolve/main
+VITE_DOCUMENT_MODEL_PRECISION=fp32
 VITE_DOCUMENT_MODEL_VERIFY_HASH=true
+VITE_DOCUMENT_MODEL_VERIFY_CACHED_HASH=false
 ```
 
 - `VITE_DOCUMENT_GUIDE_ENABLED`: activa la guía. También se puede forzar con
@@ -68,15 +74,25 @@ VITE_DOCUMENT_MODEL_VERIFY_HASH=true
   decir ±12 %). Un valor mayor que `1` se interpreta como porcentaje
   (`15` = 15 %). Dentro de la tolerancia el recuadro se ilumina en verde.
 - `VITE_DOCUMENT_MODEL_BASE_URL`: base de los ONNX y del `metadata.json`.
+- `VITE_DOCUMENT_MODEL_PRECISION`: `fp32` (default) o `int8`. Las variantes INT8
+  están disponibles para Colombia y Honduras y reducen la descarga a ~20 MB
+  (Colombia) y ~29 MB (Honduras); úsalas para pruebas, no para producción sin
+  validar la fidelidad.
 - `VITE_DOCUMENT_MODEL_VERIFY_HASH`: valida el SHA-256 del modelo contra el
   manifiesto o contra los hashes de respaldo. Desactívalo solo si cambias de
   modelo/CDN y actualizas los hashes.
+- `VITE_DOCUMENT_MODEL_VERIFY_CACHED_HASH`: si es `true`, vuelve a calcular el
+  SHA-256 del modelo guardado en cada carga. Por defecto es `false`: se confía
+  en el registro que se validó al descargarlo y solo se comprueba el tamaño,
+  para que una recarga no gaste tiempo ni memoria en 80 MB (o 20 MB en INT8).
+  Actívalo solo para diagnosticar posibles corrupciones de almacenamiento.
 
 ### Funcionamiento
 
 1. El modelo se descarga e inicializa en segundo plano al iniciar la
-   validación, sin mostrar progreso. La primera descarga pesa ~77 MB
-   (Colombia) o ~97 MB (Honduras).
+   validación, sin mostrar progreso. La primera descarga pesa ~81 MB
+   (Colombia FP32), ~20 MB (Colombia INT8), ~102 MB (Honduras FP32) o ~29 MB
+   (Honduras INT8).
 2. La barra de carga aparece únicamente al llegar al paso del documento y solo
    si el modelo todavía no está listo; si ya se descargó, la cámara guiada
    arranca de inmediato. La sesión ONNX se reutiliza entre el anverso y el
@@ -100,7 +116,36 @@ VITE_DOCUMENT_MODEL_VERIFY_HASH=true
 8. Si el modelo, el CDN o la cámara fallan, se bloquea el paso con un mensaje y
    la opción de reintentar; no hay captura alternativa.
 9. El modelo se ejecuta en un Web Worker con `onnxruntime-web` (WebGPU si está
-   disponible; si no, WASM) y se cachea para las siguientes validaciones.
+   disponible; si no, WASM) y se guarda para las siguientes validaciones.
+
+### Almacenamiento del modelo (caché entre recargas)
+
+El ONNX se guarda en **IndexedDB** (`noa-document-models`, object store
+`models`) como `Blob`, con una clave que incluye país, archivo y SHA-256
+esperado:
+
+```text
+model:COL:colombia-v0.1.onnx:<sha256>
+```
+
+- Funciona con la app servida por **HTTP o HTTPS** (Cache Storage solo existe en
+  contextos seguros, por eso era la causa de que se volviera a descargar).
+- En la primera descarga se valida tamaño y SHA-256; al leer de caché solo se
+  comprueba el registro (sin recalcular el hash), salvo que
+  `VITE_DOCUMENT_MODEL_VERIFY_CACHED_HASH=true`.
+- Se lee como `Blob` y se envía al worker sin copiarlo en el hilo principal.
+- Al guardar un modelo nuevo del mismo país se elimina el anterior. Si cambias
+  de modelo, actualiza el nombre del archivo o el hash de respaldo.
+- Se migran automáticamente las entradas de la caché antigua
+  (`document-models-v1`) para no volver a descargar a quien ya lo tenía.
+- Si IndexedDB no está disponible o la cuota está llena, la detección sigue
+  funcionando en memoria y la UI avisa de que se descargará de nuevo.
+- Se solicita almacenamiento persistente (`navigator.storage.persist()`) para
+  reducir el riesgo de que el navegador desaloje el modelo.
+
+Para inspeccionar o borrar la copia: DevTools → Application → IndexedDB →
+`noa-document-models`. La página `/#/test/documento-vision` muestra el origen de
+la carga, el backend y el espacio usado, y permite borrar el modelo guardado.
 
 Ruta de diagnóstico sin backend: `/#/test/documento-vision` (permite elegir país,
 documento y lado, y probar cámara, modelo y detecciones). Esta página conserva el

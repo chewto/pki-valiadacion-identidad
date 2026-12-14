@@ -10,7 +10,8 @@ export interface DetectorWasmPaths {
 
 export interface DetectorInitMessage {
   type: "init";
-  modelBytes: ArrayBuffer;
+  /** `Blob` para no copiar el modelo en el hilo principal. */
+  modelBytes: ArrayBuffer | Blob;
   labels: readonly string[];
   inputSize: number;
   wasmPaths: DetectorWasmPaths;
