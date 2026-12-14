@@ -2,6 +2,42 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export type CameraStatus = "idle" | "starting" | "ready" | "error";
 
+export interface CapturedDocumentFrame {
+  blob: Blob;
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+const drawVideoToCanvas = (
+  video: HTMLVideoElement,
+  longestEdge: number
+): HTMLCanvasElement | null => {
+  if (video.videoWidth === 0 || video.videoHeight === 0) return null;
+
+  const scale = Math.min(1, longestEdge / Math.max(video.videoWidth, video.videoHeight));
+  const width = Math.max(1, Math.round(video.videoWidth * scale));
+  const height = Math.max(1, Math.round(video.videoHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d", { alpha: false });
+  if (!context) return null;
+
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(video, 0, 0, width, height);
+  return canvas;
+};
+
+const canvasToBlob = (
+  canvas: HTMLCanvasElement,
+  quality: number
+): Promise<Blob | null> =>
+  new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), "image/jpeg", quality);
+  });
+
 const cameraErrorMessage = (error: unknown): string => {
   if (error instanceof DOMException) {
     if (error.name === "NotAllowedError") {
@@ -95,6 +131,42 @@ export const useDocumentCamera = () => {
     return false;
   }, []);
 
+  /**
+   * Captura la misma imagen para validarla en el servidor y para continuar al
+   * OCR. Devuelve el Blob y el dataURL del mismo canvas, sin releer el video.
+   */
+  const capturePayload = useCallback(
+    async (
+      maxWidth = 1600,
+      quality = 0.85
+    ): Promise<CapturedDocumentFrame | null> => {
+      const video = videoRef.current;
+      if (!video) return null;
+      const canvas = drawVideoToCanvas(video, maxWidth);
+      if (!canvas) return null;
+      const blob = await canvasToBlob(canvas, quality);
+      if (!blob) return null;
+      return {
+        blob,
+        dataUrl: canvas.toDataURL("image/jpeg", quality),
+        width: canvas.width,
+        height: canvas.height,
+      };
+    },
+    []
+  );
+
+  const capturePreview = useCallback(
+    async (maxLongEdge: number, quality: number): Promise<Blob | null> => {
+      const video = videoRef.current;
+      if (!video) return null;
+      const canvas = drawVideoToCanvas(video, maxLongEdge);
+      if (!canvas) return null;
+      return canvasToBlob(canvas, quality);
+    },
+    []
+  );
+
   const capture = useCallback((maxWidth = 1600): string | null => {
     const video = videoRef.current;
     if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
@@ -120,5 +192,14 @@ export const useDocumentCamera = () => {
 
   useEffect(() => stop, [stop]);
 
-  return { videoRef, status, error, start, stop, capture };
+  return {
+    videoRef,
+    status,
+    error,
+    start,
+    stop,
+    capture,
+    capturePayload,
+    capturePreview,
+  };
 };

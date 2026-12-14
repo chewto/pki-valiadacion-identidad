@@ -28,12 +28,63 @@ If you are developing a production application, we recommend updating the config
 
 ---
 
-## Guía de documentos con ONNX en el navegador
+## Guía de captura de documentos (modelo en el servidor)
 
-La captura de documentos puede usar los modelos YOLO de Colombia y Honduras para
-guiar al usuario en tiempo real y marcar los campos que ya se ven.
+La guía usa los modelos YOLO de Colombia y Honduras que ya tiene cargados el
+backend (`validacion-identidad-api`). El navegador solo abre la cámara, envía
+frames reducidos al servidor y captura la foto completa cuando el servidor
+confirma que el documento está alineado. El modelo local se conserva para
+seguir probando el modelo ligero, pero no se descarga ni se inicializa en el
+flujo normal.
 
-### Modelos
+### Funcionamiento del motor del servidor
+
+1. El paso del documento no solicita pesos, ONNX Runtime, WASM ni IndexedDB del
+   modelo. La carga inicial ya no depende de ese contenido.
+2. El cliente crea una sesión de guía con país, tipo de documento, lado y
+   tamaño del video. Esa sesión es un token firmado de vida corta; no se guarda
+   en memoria del servidor y funciona con los dos workers de Gunicorn.
+3. Mientras la persona alinea el documento, el cliente envía una imagen JPEG
+   reducida y espera la respuesta antes de enviar la siguiente. El servidor
+   devuelve el objetivo, el contorno, el porcentaje de encaje, la instrucción y
+   un token actualizado con el estado de estabilidad.
+4. El tamaño y la calidad del frame bajan ante latencia alta, respuestas 413 o
+   saturación, y se recuperan poco a poco. La vista previa local nunca se
+   reduce por la red. Si el enlace es lento, la interfaz lo indica y sigue
+   esperando una confirmación nueva; no se captura con una instrucción vieja.
+5. Cuando el servidor autoriza la captura, el cliente toma una única foto a
+   resolución completa. Esa misma imagen se envía a
+   `POST /python/document/guide/sessions/<id>/capture` y, si el servidor la
+   acepta, continúa al OCR sin repetir `/document/detection`.
+6. La aceptación de la captura se calcula sobre la foto completa. Si el
+   documento se movió entre la vista previa y la captura, el servidor la rechaza
+   con un motivo y se vuelve a la guía sin gastar un intento ni llamar al OCR.
+7. No hay respaldo automático al modelo local ante un fallo del servidor. El
+   respaldo descargaría decenas de MB justo cuando la conexión está fallando.
+
+Endpoints del backend:
+
+- `POST /python/document/guide/sessions`
+- `POST /python/document/guide/sessions/<sessionId>/frames` (multipart con
+  `image`, `frameId` y `guideToken`)
+- `POST /python/document/guide/sessions/<sessionId>/capture` (multipart con
+  `image` y `guideToken`)
+
+El token de guía no es el JWT de acceso y no se envía como `Authorization`. El
+servidor no persiste los frames de vista previa.
+
+### Motor local conservado (inactivo por defecto)
+
+Todo el código, los archivos ONNX, el runtime WASM, los scripts de copia y la
+caché IndexedDB del modelo local siguen en el repositorio. Solo se activan con
+`VITE_DOCUMENT_GUIDE_ENGINE=local` y
+`VITE_DOCUMENT_LOCAL_MODEL_ENABLED=true` de forma explícita. Esta vía está
+pensada para pruebas y para cuando se incorpore el modelo ligero.
+
+Solo en ese modo aplican las secciones de modelo, caché y diagnóstico que
+siguen. En el modo normal (`server`), el chunk local ni siquiera se solicita.
+
+#### Modelos
 
 | País | Archivo | Clases | Entrada | Salida |
 |---|---|---|---|---|
@@ -60,6 +111,12 @@ tamaños y hashes de respaldo que coinciden con los ONNX publicados.
 
 ```bash
 VITE_DOCUMENT_GUIDE_ENABLED=true
+VITE_DOCUMENT_GUIDE_ENGINE=server
+# Solo para probar el modelo local guardado en el repositorio:
+# VITE_DOCUMENT_GUIDE_ENGINE=local
+# VITE_DOCUMENT_LOCAL_MODEL_ENABLED=true
+
+# Variables del motor local (ignoradas en el modo server)
 VITE_DOCUMENT_GUIDE_SCALE_TOLERANCE=0.12
 VITE_DOCUMENT_MODEL_BASE_URL=https://huggingface.co/chuito1503/noaexport-modelos/resolve/main
 VITE_DOCUMENT_MODEL_PRECISION=fp32
@@ -69,6 +126,9 @@ VITE_DOCUMENT_MODEL_VERIFY_CACHED_HASH=false
 
 - `VITE_DOCUMENT_GUIDE_ENABLED`: activa la guía. También se puede forzar con
   `?guia=1` o desactivar con `?guia=0`.
+- `VITE_DOCUMENT_GUIDE_ENGINE`: `server` por defecto; `local` solo si también
+  se activa `VITE_DOCUMENT_LOCAL_MODEL_ENABLED=true`. No hay cambio automático
+  de motor.
 - `VITE_DOCUMENT_GUIDE_SCALE_TOLERANCE`: tolerancia de tamaño entre el documento
   y el recuadro, como fracción entre `0.01` y `0.5` (por defecto `0.12`, es
   decir ±12 %). Un valor mayor que `1` se interpreta como porcentaje
@@ -87,7 +147,9 @@ VITE_DOCUMENT_MODEL_VERIFY_CACHED_HASH=false
   para que una recarga no gaste tiempo ni memoria en el modelo completo.
   Actívalo solo para diagnosticar posibles corrupciones de almacenamiento.
 
-### Funcionamiento
+### Funcionamiento del motor local
+
+Estos pasos solo ocurren con el motor local activado explícitamente:
 
 1. El modelo se descarga e inicializa en segundo plano al iniciar la
    validación, sin mostrar progreso. La primera descarga pesa ~21 MB
@@ -170,7 +232,8 @@ npm run dev
 
 `predev`/`prebuild` copian a `public/ort/` el binario `.wasm` de
 `onnxruntime-web` y su factory como `ort-wasm-simd-threaded.jsep.js` (no `.mjs`).
-No se versionan los ONNX en el frontend.
+Esto conserva el motor local funcional, pero en el modo `server` esos archivos
+no se solicitan. No se versionan los ONNX en el frontend.
 
 ### Despliegue y MIME
 

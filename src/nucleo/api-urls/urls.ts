@@ -39,6 +39,9 @@ const livenesstest = `${URL}/validacion-vida`;
 
 export const URLS = {
   detection: `${urlBase}/document/detection`,
+  documentGuideSessions: `${urlBase}/document/guide/sessions`,
+  documentGuideSession: (sessionId: string) =>
+    `${urlBase}/document/guide/sessions/${encodeURIComponent(sessionId)}`,
   getLink: `${urlBase}/link`,
   generateToken: `${urlBase}/auth/generate-token`,
   documentTest: `${urlBase}/ocr/document`,

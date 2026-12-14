@@ -236,6 +236,10 @@
   letter-spacing: 0.02em;
 }
 
+.document-guide-badge.is-slow {
+  background: rgba(180, 83, 9, 0.86);
+}
+
 .document-guide-message {
   width: 100%;
   max-width: 520px;

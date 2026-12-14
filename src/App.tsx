@@ -1,3 +1,4 @@
+import { Suspense, lazy } from "react";
 import { HashRouter as Router, Route, Routes } from "react-router-dom";
 import { ValidacionIdentidad } from "@layouts/validacion-identidad";
 // import EKYCLleida from "@layouts/ekyc-lleida";
@@ -7,17 +8,32 @@ import Verify from "@pages/verify/verify";
 import NetworkDashboard from "@layouts/speed-test";
 import  TestCamera from "@components/test/test-camera";
 import TestModelo from "@components/test/test-modelo";
-import TestDocumentoVision from "@components/test/test-documento-vision";
-import TestLectorDocumentos from "@components/test/test-lector-documentos";
 import useCountry from "@nucleo/hooks/useCountry";
+
+// Las herramientas de diagnostico cargan el motor local bajo demanda. Asi el
+// flujo normal (que usa el modelo del servidor) no incluye ese codigo en su
+// bundle inicial.
+const TestDocumentoVision = lazy(
+  () => import("@components/test/test-documento-vision")
+);
+const TestLectorDocumentos = lazy(
+  () => import("@components/test/test-lector-documentos")
+);
 
 function App() {
 
   useCountry();
 
   return (
-    <Router>
-      <Routes>
+    <Suspense
+      fallback={
+        <div role="status" style={{ padding: 24, textAlign: "center" }}>
+          Cargando herramienta...
+        </div>
+      }
+    >
+      <Router>
+        <Routes>
         <Route
           path="/ekyc-efirma"
           element={<ValidacionIdentidad standalone={false} />}
@@ -41,8 +57,9 @@ function App() {
           <Route path="documento-vision" element={<TestDocumentoVision/>}/>
           <Route path="lector" element={<TestLectorDocumentos/>}/>
         </Route>
-      </Routes>
-    </Router>
+        </Routes>
+      </Router>
+    </Suspense>
   );
 }
 

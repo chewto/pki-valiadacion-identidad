@@ -43,6 +43,7 @@ import {
   isDocumentGuideEnabled,
 } from "../../nucleo/vision/document-model.config";
 import type { GuideSide } from "../../nucleo/vision/document-model.config";
+import type { GuideDetectionResult } from "../../nucleo/vision/document-guide.types";
 import {
   hasRequiredFieldValues,
   mapFieldsFromValidationResponse,
@@ -182,10 +183,14 @@ export const FormularioDocumento: React.FC<Props> = ({
   const feedbackId = "document-validation-feedback";
 
   const [guideSessionKey, setGuideSessionKey] = useState<number>(0);
+  const [serverGuideUnavailable, setServerGuideUnavailable] = useState(false);
 
   const guideSide: GuideSide =
     ladoDocumento === "reverso" ? "reverso" : "anverso";
   const countryCode = getCountry();
+  useEffect(() => {
+    setServerGuideUnavailable(false);
+  }, [tipoDocumentoNormalizado, guideSide]);
   const guideProfile = useMemo(
     () =>
       getGuideProfile(
@@ -199,8 +204,11 @@ export const FormularioDocumento: React.FC<Props> = ({
   // imagen. Si el flag está apagado o el documento no tiene perfil, se conserva
   // el flujo de captura normal.
   const guidePossible = useMemo(
-    () => isDocumentGuideEnabled() && guideProfile !== null,
-    [guideProfile]
+    () =>
+      isDocumentGuideEnabled() &&
+      guideProfile !== null &&
+      !serverGuideUnavailable,
+    [guideProfile, serverGuideUnavailable]
   );
 
   useEffect(() => {
@@ -402,7 +410,10 @@ export const FormularioDocumento: React.FC<Props> = ({
     return attemptIdRef.current;
   };
 
-  const procesarImagenDocumento = (dataURLImage: string) => {
+  const procesarImagenDocumento = (
+    dataURLImage: string,
+    prevalidatedDetection?: GuideDetectionResult
+  ) => {
     if (inFlightRef.current) return;
 
     if (dataURLImage.length <= 10) {
@@ -427,12 +438,15 @@ export const FormularioDocumento: React.FC<Props> = ({
       allFrames: ladoDocumento === "anverso" ? pruebaVida.allFrames : [],
     };
 
-    void validarDocumento(data);
+    void validarDocumento(data, prevalidatedDetection);
   };
 
-  const handleGuidedCapture = (dataUrl: string) => {
+  const handleGuidedCapture = (
+    dataUrl: string,
+    detection?: GuideDetectionResult
+  ) => {
     if (loading || inFlightRef.current) return;
-    procesarImagenDocumento(dataUrl);
+    procesarImagenDocumento(dataUrl, detection);
   };
 
   const handleCapture = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -502,7 +516,10 @@ export const FormularioDocumento: React.FC<Props> = ({
     img.src = objectUrl;
   };
 
-  const validarDocumento = async (data: any) => {
+  const validarDocumento = async (
+    data: any,
+    prevalidatedDetection?: GuideDetectionResult
+  ) => {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
 
@@ -534,15 +551,10 @@ export const FormularioDocumento: React.FC<Props> = ({
       const durationOcr = 0;
       setOcrReq(requestSucceeded());
 
-      // --- BLOQUE DETECTION (El que fallaba) ---
-      try {
-        const typeForDetection = conversor(type);
-        const resDetection = await api.post(
-          `${URLS.detection}?documento=${typeForDetection}&lado=${placeholder.toUpperCase()}`,
-          { image: data.imagen, country: data.country });
-
-        const resData = resDetection.data;
-
+      // --- BLOQUE DETECTION ---
+      // La captura guiada ya fue analizada a resolución completa por el
+      // servidor. Reutilizamos ese resultado para no subir la imagen dos veces.
+      if (prevalidatedDetection) {
         setConteo((prev) => prev + 1);
         setMainCounter((prev) => prev + 1);
 
@@ -554,36 +566,63 @@ export const FormularioDocumento: React.FC<Props> = ({
           dispatch(setBackDetection());
         }
 
-        if (!resData.documentoValido) {
-          setDetectionReq({
-            loading: false,
-            error: false,
-            success: false,
-            data: resData,
-          });
-          const triesDetect = tries - 1;
-          if (conteo <= triesDetect) {
-            setRetry(true);
-            setShowModal(true);
-            return; // El finally exterior apaga el loading y libera el intento
-          }
-        } else {
-          setDetectionReq({
-            loading: false,
-            error: false,
-            success: true,
-            data: resData,
-          });
-        }
-      } catch (error) {
-        console.error("Detection Error:", error);
         setDetectionReq({
           loading: false,
-          error: true,
-          success: false,
-          data: {},
+          error: false,
+          success: true,
+          data: prevalidatedDetection,
         });
-        // Si falla la detección, no tiene sentido seguir
+      } else {
+        try {
+          const typeForDetection = conversor(type);
+          const resDetection = await api.post(
+            `${URLS.detection}?documento=${typeForDetection}&lado=${placeholder.toUpperCase()}`,
+            { image: data.imagen, country: data.country });
+
+          const resData = resDetection.data;
+
+          setConteo((prev) => prev + 1);
+          setMainCounter((prev) => prev + 1);
+
+          if (ladoDocumento === "anverso") {
+            dispatch(setFrontDetection());
+          }
+
+          if (ladoDocumento === "reverso") {
+            dispatch(setBackDetection());
+          }
+
+          if (!resData.documentoValido) {
+            setDetectionReq({
+              loading: false,
+              error: false,
+              success: false,
+              data: resData,
+            });
+            const triesDetect = tries - 1;
+            if (conteo <= triesDetect) {
+              setRetry(true);
+              setShowModal(true);
+              return; // El finally exterior apaga el loading y libera el intento
+            }
+          } else {
+            setDetectionReq({
+              loading: false,
+              error: false,
+              success: true,
+              data: resData,
+            });
+          }
+        } catch (error) {
+          console.error("Detection Error:", error);
+          setDetectionReq({
+            loading: false,
+            error: true,
+            success: false,
+            data: {},
+          });
+          // Si falla la detección, no tiene sentido seguir
+        }
       }
 
       // --- BLOQUE VALIDACIÓN ---
@@ -1056,6 +1095,7 @@ export const FormularioDocumento: React.FC<Props> = ({
           tipoDocumento={tipoDocumentoNormalizado}
           lado={guideSide}
           onCapture={handleGuidedCapture}
+          onUnavailable={() => setServerGuideUnavailable(true)}
           detectionOnly
         />
       )}

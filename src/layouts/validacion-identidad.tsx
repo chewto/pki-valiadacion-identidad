@@ -63,10 +63,10 @@ import {
   ValidationProgressPayload,
 } from "@nucleo/services/validation-progress.service";
 import api from "@nucleo/api-urls/api";
-import { ensureDocumentVision } from "@nucleo/vision/document-vision.service";
 import {
   isDocumentCountry,
   isDocumentGuideEnabled,
+  isLocalDocumentGuideEnabled,
 } from "@nucleo/vision/document-model.config";
 // import Demo from "@components/validacion-identidad/demo";
 // import { useApproved } from "@nucleo/hooks/useApproved";
@@ -265,16 +265,21 @@ export const ValidacionIdentidad: React.FC<Props> = ({ standalone }) => {
     });
   }, [dispatch, getCountryUrl, jwt.token]);
 
-  // Descarga e inicializa el modelo de documentos en segundo plano desde el
-  // inicio de la validación. La barra de progreso solo se muestra al llegar al
-  // paso del documento y únicamente si todavía no está listo.
+  // La descarga local está desactivada en el flujo normal: la guía usa el
+  // modelo del servidor. El chunk de ONNX Runtime solo se pide cuando se
+  // habilita de forma explícita el motor local para probar otro modelo.
   useEffect(() => {
     if (!countryValue.resolved) return;
     if (!isDocumentGuideEnabled()) return;
+    if (!isLocalDocumentGuideEnabled()) return;
     if (!isDocumentCountry(countryValue.country)) return;
-    void ensureDocumentVision(countryValue.country).catch(() => {
-      // El error se comunica en el paso del documento, con opción de reintentar.
-    });
+    void import("@nucleo/vision/document-vision.service")
+      .then(({ ensureDocumentVision }) =>
+        ensureDocumentVision(countryValue.country)
+      )
+      .catch(() => {
+        // El error se comunica en el paso del documento, con opción de reintentar.
+      });
   }, [countryValue.country, countryValue.resolved]);
 
   useEffect(() => {

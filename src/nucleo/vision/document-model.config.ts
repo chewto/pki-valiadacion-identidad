@@ -364,6 +364,22 @@ export function toModelResolveUrl(rawUrl: string): string {
   }
 }
 
+export type DocumentGuideEngine = "server" | "local";
+
+/**
+ * El modelo local queda conservado para probar el modelo ligero, pero en
+ * producción la guía usa el detector del servidor. Solo se activa por build
+ * explícito: no hay fallback automático, porque descargaría el modelo pesado
+ * justo cuando la red o el servidor estén fallando.
+ */
+export const getDocumentGuideEngine = (): DocumentGuideEngine =>
+  import.meta.env.VITE_DOCUMENT_GUIDE_ENGINE === "local" && import.meta.env.VITE_DOCUMENT_LOCAL_MODEL_ENABLED === "true"
+    ? "local"
+    : "server";
+
+export const isLocalDocumentGuideEnabled = (): boolean =>
+  getDocumentGuideEngine() === "local";
+
 export const isDocumentGuideEnabled = (): boolean => {
   if (typeof window === "undefined") return false;
   const query = new URLSearchParams(window.location.search).get("guia");

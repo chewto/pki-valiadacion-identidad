@@ -1,16 +1,33 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   COLOMBIA_LABELS,
   FALLBACK_MODEL_BYTES,
   FALLBACK_MODEL_SHA256,
   HONDURAS_LABELS,
   getCountryModelFile,
+  getDocumentGuideEngine,
   getGuideProfile,
   getModelUrl,
   toModelResolveUrl,
 } from "./document-model.config";
 
 describe("document-model.config", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("usa el servidor por defecto y solo activa el motor local de forma explícita", () => {
+    vi.stubEnv("VITE_DOCUMENT_GUIDE_ENGINE", "");
+    expect(getDocumentGuideEngine()).toBe("server");
+
+    vi.stubEnv("VITE_DOCUMENT_GUIDE_ENGINE", "local");
+    vi.stubEnv("VITE_DOCUMENT_LOCAL_MODEL_ENABLED", "false");
+    expect(getDocumentGuideEngine()).toBe("server");
+
+    vi.stubEnv("VITE_DOCUMENT_LOCAL_MODEL_ENABLED", "true");
+    expect(getDocumentGuideEngine()).toBe("local");
+  });
+
   it("convierte enlaces blob de Hugging Face a resolve", () => {
     expect(
       toModelResolveUrl(

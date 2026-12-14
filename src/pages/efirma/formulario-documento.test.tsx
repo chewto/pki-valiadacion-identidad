@@ -29,7 +29,7 @@ vi.mock("@components/validacion-identidad/captura-documento-guiada", () => ({
     onCapture,
   }: {
     detectionOnly?: boolean;
-    onCapture: (dataUrl: string) => void;
+    onCapture: (dataUrl: string, detection?: unknown) => void;
   }) => (
     <div
       data-testid="captura-guiada"
@@ -37,7 +37,12 @@ vi.mock("@components/validacion-identidad/captura-documento-guiada", () => ({
     >
       <button
         type="button"
-        onClick={() => onCapture("data:image/jpeg;base64,AAAA")}
+        onClick={() =>
+          onCapture("data:image/jpeg;base64,AAAA", {
+            documentoValido: true,
+            etiquetas: ["CEDULA_CIUDADANIA_FRONTAL"],
+          })
+        }
       >
         captura-test
       </button>
@@ -107,13 +112,15 @@ const fileInputFrom = (container: HTMLElement) => {
 
 const mockDocumentRequests = (
   firstValidation: Deferred<never>,
-  secondValidation: Deferred<never>
+  secondValidation: Deferred<never>,
+  getDetectionGate?: () => Deferred<unknown> | null
 ) => {
   let validationCalls = 0;
 
   apiPost.mockImplementation((url: string) => {
     if (url.includes("/document/detection")) {
-      return Promise.resolve({ data: { documentoValido: true } });
+      const gate = getDetectionGate?.();
+      return gate ? gate.promise : Promise.resolve({ data: { documentoValido: true } });
     }
     if (url.includes("/document/front")) {
       validationCalls += 1;
@@ -226,7 +233,12 @@ describe("FormularioDocumento - progreso al reintentar", () => {
   it("vuelve a mostrar los pasos en curso al reintentar tras un error", async () => {
     const firstValidation = createDeferred<never>();
     const secondValidation = createDeferred<never>();
-    const requests = mockDocumentRequests(firstValidation, secondValidation);
+    let detectionGate: Deferred<unknown> | null = null;
+    const requests = mockDocumentRequests(
+      firstValidation,
+      secondValidation,
+      () => detectionGate
+    );
 
     let ocrGate: Deferred<unknown> | null = null;
     axiosPost.mockImplementation((url: string) => {
@@ -253,8 +265,9 @@ describe("FormularioDocumento - progreso al reintentar", () => {
       name: "Reintentar",
     });
 
-    // Bloquea el OCR del segundo intento para comprobar que los pasos
+    // Bloquea detección y OCR del segundo intento para comprobar que los pasos
     // anteriores vuelven a "en curso" en lugar de conservar checks viejos.
+    detectionGate = createDeferred<unknown>();
     const retryOcr = createDeferred<unknown>();
     ocrGate = retryOcr;
 
@@ -272,6 +285,8 @@ describe("FormularioDocumento - progreso al reintentar", () => {
       screen.queryByText(/No pudimos verificar el documento/)
     ).toBeNull();
 
+    detectionGate?.resolve({ data: { documentoValido: true } });
+    detectionGate = null;
     retryOcr.resolve({ data: {} });
     ocrGate = null;
 
@@ -286,7 +301,12 @@ describe("FormularioDocumento - progreso al reintentar", () => {
   it("reinicia el progreso al volver a capturar y subir otro archivo", async () => {
     const firstValidation = createDeferred<never>();
     const secondValidation = createDeferred<never>();
-    const requests = mockDocumentRequests(firstValidation, secondValidation);
+    let detectionGate: Deferred<unknown> | null = null;
+    const requests = mockDocumentRequests(
+      firstValidation,
+      secondValidation,
+      () => detectionGate
+    );
 
     let ocrGate: Deferred<unknown> | null = null;
     axiosPost.mockImplementation((url: string) => {
@@ -313,6 +333,7 @@ describe("FormularioDocumento - progreso al reintentar", () => {
       name: "Volver a capturar documento",
     });
 
+    detectionGate = createDeferred<unknown>();
     const retryOcr = createDeferred<unknown>();
     ocrGate = retryOcr;
 
@@ -327,6 +348,8 @@ describe("FormularioDocumento - progreso al reintentar", () => {
     ).toBeTruthy();
     expect(screen.getByLabelText("Procesando documento")).toBeTruthy();
 
+    detectionGate?.resolve({ data: { documentoValido: true } });
+    detectionGate = null;
     retryOcr.resolve({ data: {} });
     ocrGate = null;
 
@@ -573,5 +596,11 @@ describe("FormularioDocumento - guía obligatoria", () => {
     await waitFor(() => expect(nextStep).toHaveBeenCalledTimes(1), {
       timeout: 2500,
     });
+
+    // La captura guiada ya fue validada por el servidor: no se repite la
+    // detección sobre la misma imagen antes del OCR.
+    expect(
+      apiPost.mock.calls.some(([url]) => String(url).includes("/document/detection"))
+    ).toBe(false);
   });
 });

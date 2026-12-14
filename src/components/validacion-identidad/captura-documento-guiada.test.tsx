@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CapturaDocumentoGuiada } from "./captura-documento-guiada";
+import { CapturaDocumentoGuiada } from "./captura-documento-guiada.local";
 
 const mocks = vi.hoisted(() => ({
   vision: {
