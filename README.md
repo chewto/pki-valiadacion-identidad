@@ -37,18 +37,18 @@ guiar al usuario en tiempo real y marcar los campos que ya se ven.
 
 | País | Archivo | Clases | Entrada | Salida |
 |---|---|---|---|---|
-| Colombia | `colombia-v0.1.onnx` (FP32, default) | 33 | `1×3×640×640` | `[1,37,8400]` |
-| Colombia | `colombia-v0.1-int8.onnx` (pruebas, ~20–25 MB) | 33 | `1×3×640×640` | `[1,37,8400]` |
-| Honduras | `honduras-v0.1.onnx` (FP32, default) | 18 | `1×3×640×640` | `[1,22,8400]` |
-| Honduras | `honduras-v0.1-int8.onnx` (pruebas, ~29 MB) | 18 | `1×3×640×640` | `[1,22,8400]` |
+| Colombia | `colombia-v0.1.onnx` (cuantizado INT8, ~21 MB) | 33 | `1×3×640×640` | `[1,37,8400]` |
+| Honduras | `honduras-v0.1.onnx` (cuantizado INT8, ~30 MB) | 18 | `1×3×640×640` | `[1,22,8400]` |
+
+Los archivos se publican directamente con el nombre original del modelo. Los
+antiguos `colombia-v0.1-int8.onnx` y `honduras-v0.1-int8.onnx` ya no existen en
+el repositorio.
 
 Se sirven desde Hugging Face y el repositorio debe ser **público**:
 
 ```text
 https://huggingface.co/chuito1503/noaexport-modelos/resolve/main/colombia-v0.1.onnx
-https://huggingface.co/chuito1503/noaexport-modelos/resolve/main/colombia-v0.1-int8.onnx
 https://huggingface.co/chuito1503/noaexport-modelos/resolve/main/honduras-v0.1.onnx
-https://huggingface.co/chuito1503/noaexport-modelos/resolve/main/honduras-v0.1-int8.onnx
 https://huggingface.co/chuito1503/noaexport-modelos/resolve/main/metadata.json
 ```
 
@@ -74,25 +74,24 @@ VITE_DOCUMENT_MODEL_VERIFY_CACHED_HASH=false
   decir ±12 %). Un valor mayor que `1` se interpreta como porcentaje
   (`15` = 15 %). Dentro de la tolerancia el recuadro se ilumina en verde.
 - `VITE_DOCUMENT_MODEL_BASE_URL`: base de los ONNX y del `metadata.json`.
-- `VITE_DOCUMENT_MODEL_PRECISION`: `fp32` (default) o `int8`. Las variantes INT8
-  están disponibles para Colombia y Honduras y reducen la descarga a ~20 MB
-  (Colombia) y ~29 MB (Honduras); úsalas para pruebas, no para producción sin
-  validar la fidelidad.
+- `VITE_DOCUMENT_MODEL_PRECISION`: `fp32` (default) o `int8`. Hoy el repositorio
+  publica un único build cuantizado bajo los nombres originales, así que ambas
+  opciones resuelven al mismo archivo (`colombia-v0.1.onnx` / `honduras-v0.1.onnx`).
+  La variable queda para cuando se publiquen variantes separadas.
 - `VITE_DOCUMENT_MODEL_VERIFY_HASH`: valida el SHA-256 del modelo contra el
   manifiesto o contra los hashes de respaldo. Desactívalo solo si cambias de
   modelo/CDN y actualizas los hashes.
 - `VITE_DOCUMENT_MODEL_VERIFY_CACHED_HASH`: si es `true`, vuelve a calcular el
   SHA-256 del modelo guardado en cada carga. Por defecto es `false`: se confía
   en el registro que se validó al descargarlo y solo se comprueba el tamaño,
-  para que una recarga no gaste tiempo ni memoria en 80 MB (o 20 MB en INT8).
+  para que una recarga no gaste tiempo ni memoria en el modelo completo.
   Actívalo solo para diagnosticar posibles corrupciones de almacenamiento.
 
 ### Funcionamiento
 
 1. El modelo se descarga e inicializa en segundo plano al iniciar la
-   validación, sin mostrar progreso. La primera descarga pesa ~81 MB
-   (Colombia FP32), ~20 MB (Colombia INT8), ~102 MB (Honduras FP32) o ~29 MB
-   (Honduras INT8).
+   validación, sin mostrar progreso. La primera descarga pesa ~21 MB
+   (Colombia) o ~30 MB (Honduras).
 2. La barra de carga aparece únicamente al llegar al paso del documento y solo
    si el modelo todavía no está listo; si ya se descargó, la cámara guiada
    arranca de inmediato. La sesión ONNX se reutiliza entre el anverso y el
@@ -136,6 +135,13 @@ model:COL:colombia-v0.1.onnx:<sha256>
 - Se lee como `Blob` y se envía al worker sin copiarlo en el hilo principal.
 - Al guardar un modelo nuevo del mismo país se elimina el anterior. Si cambias
   de modelo, actualiza el nombre del archivo o el hash de respaldo.
+- Si el CDN reemplaza el contenido de un archivo **manteniendo el mismo nombre**,
+  hay que actualizar `FALLBACK_MODEL_SHA256` y `FALLBACK_MODEL_BYTES` en
+  `document-model.config.ts`; si no coinciden, la app rechaza la descarga y no
+  guarda nada (el error indica el tamaño esperado y el recibido).
+- Si borras la copia guardada con la página abierta, la sesión activa sigue
+  usando el modelo en memoria. Recarga la página para que se descargue y se
+  guarde de nuevo.
 - Se migran automáticamente las entradas de la caché antigua
   (`document-models-v1`) para no volver a descargar a quien ya lo tenía.
 - Si IndexedDB no está disponible o la cuota está llena, la detección sigue

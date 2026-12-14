@@ -52,9 +52,11 @@ export const DOCUMENT_MODEL_BASE_URL = normalizeModelBase(
 const configuredPrecision = import.meta.env.VITE_DOCUMENT_MODEL_PRECISION;
 
 /**
- * Precisión del ONNX descargado. Por defecto FP32; las pruebas pueden usar
- * `VITE_DOCUMENT_MODEL_PRECISION=int8` para bajar a ~20 MB (Colombia) o
- * ~29 MB (Honduras).
+ * Precisión del ONNX descargado. El repositorio publica actualmente un único
+ * modelo cuantizado bajo los nombres originales (`colombia-v0.1.onnx` y
+ * `honduras-v0.1.onnx` de ~21 MB y ~29 MB); los archivos `-int8` ya no
+ * existen. Por eso ambas precisiones resuelven al mismo archivo hasta que se
+ * publiquen variantes separadas.
  */
 export const DOCUMENT_MODEL_PRECISION: DocumentModelPrecision =
   configuredPrecision === "int8" ? "int8" : "fp32";
@@ -68,8 +70,8 @@ export const COUNTRY_MODEL_FILE: Record<
     HND: "honduras-v0.1.onnx",
   },
   int8: {
-    COL: "colombia-v0.1-int8.onnx",
-    HND: "honduras-v0.1-int8.onnx",
+    COL: "colombia-v0.1.onnx",
+    HND: "honduras-v0.1.onnx",
   },
 };
 
@@ -148,24 +150,19 @@ export const FALLBACK_LABELS: Record<DocumentCountry, readonly string[]> = {
 /**
  * Metadatos de respaldo: el repo de Hugging Face puede no incluir
  * `metadata.json`, pero estos valores corresponden a los ONNX publicados.
- * Se indexan por nombre de archivo para soportar FP32 e INT8 en paralelo.
+ * Se indexan por nombre de archivo y deben actualizarse si se reemplaza el
+ * contenido del repositorio.
  */
 export const FALLBACK_MODEL_SHA256: Record<string, string> = {
   "colombia-v0.1.onnx":
-    "d3b3e7d01e384e7b558f936b22148303cff722a53c4d670e24fbadd04a3333f3",
-  "colombia-v0.1-int8.onnx":
     "4496904a50ec0b57002ec1992fa27c5d0a75535ae7a68ddcacb9624adf5168a7",
   "honduras-v0.1.onnx":
-    "66bab653b1dcc0dff828fe8b02da9adb9641a5a7c4e7d5797e206206460f3d70",
-  "honduras-v0.1-int8.onnx":
     "fd0f1240f6a2aee10d0d5fcf7f67c3be09ba635968fe0f260cf013075245ba85",
 };
 
 export const FALLBACK_MODEL_BYTES: Record<string, number> = {
-  "colombia-v0.1.onnx": 80838806,
-  "colombia-v0.1-int8.onnx": 21253323,
-  "honduras-v0.1.onnx": 101510750,
-  "honduras-v0.1-int8.onnx": 30639110,
+  "colombia-v0.1.onnx": 21253323,
+  "honduras-v0.1.onnx": 30639110,
 };
 
 export const GUIDE_THRESHOLDS: GuideThresholds = {

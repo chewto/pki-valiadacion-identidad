@@ -364,7 +364,7 @@ export const loadDocumentModel = async (
 
   if (expectedBytes !== null && blob.size !== expectedBytes) {
     throw new Error(
-      `El modelo descargado tiene un tamaño inesperado (${blob.size} bytes).`
+      `El modelo descargado tiene un tamaño inesperado (${blob.size} bytes; se esperaban ${expectedBytes}). Revisa que los metadatos del modelo coincidan con el archivo publicado.`
     );
   }
 

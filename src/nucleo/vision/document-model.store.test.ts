@@ -74,4 +74,22 @@ describe("createIndexedDbStore", () => {
 
     expect(await store.read(MODEL_KEY)).toBeNull();
   });
+
+  it("vuelve a abrir la base si el navegador la borra con la página abierta", async () => {
+    const record = createRecord(MODEL_KEY, "COL");
+    await expect(store.write(record)).resolves.toBe(true);
+
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase("noa-document-models");
+      request.onsuccess = () => resolve();
+      request.onerror = () =>
+        reject(request.error ?? new Error("No se pudo borrar la base."));
+      request.onblocked = () => reject(new Error("La base quedó bloqueada."));
+    });
+
+    // La conexión anterior queda cerrada por el borrado; el store debe
+    // reconectar en la misma página en lugar de fallar para siempre.
+    await expect(store.write(record)).resolves.toBe(true);
+    expect(await store.read(MODEL_KEY)).not.toBeNull();
+  });
 });

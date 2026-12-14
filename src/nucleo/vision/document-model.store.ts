@@ -40,6 +40,33 @@ const STORE_NAME = "models";
 const LEGACY_CACHE_NAME = "document-models-v1";
 const MODEL_KEY_PREFIX = "model";
 
+let lastStorageError: string | null = null;
+
+/** Último error de almacenamiento, para diagnóstico en la página de pruebas. */
+export const getLastDocumentModelStorageError = (): string | null =>
+  lastStorageError;
+
+const describeStorageError = (error: unknown): string => {
+  if (error instanceof Error) {
+    return error.name && error.name !== "Error"
+      ? `${error.name}: ${error.message}`
+      : error.message;
+  }
+  return "Error desconocido al acceder a IndexedDB.";
+};
+
+const isClosedConnectionError = (error: unknown): boolean => {
+  const name =
+    typeof error === "object" && error !== null
+      ? (error as { name?: string }).name
+      : undefined;
+  return (
+    name === "InvalidStateError" ||
+    name === "DatabaseClosedError" ||
+    name === "NotFoundError"
+  );
+};
+
 export const buildModelKey = (
   country: DocumentCountry,
   fileName: string,
@@ -59,7 +86,9 @@ const isStoredRecord = (value: unknown): value is StoredModelRecord => {
   );
 };
 
-const openDatabase = (): Promise<IDBDatabase | null> =>
+const openDatabase = (
+  onInvalidate: () => void
+): Promise<IDBDatabase | null> =>
   new Promise((resolve) => {
     if (typeof indexedDB === "undefined") {
       resolve(null);
@@ -85,7 +114,16 @@ const openDatabase = (): Promise<IDBDatabase | null> =>
 
       request.onsuccess = () => {
         const db = request.result;
-        db.onversionchange = () => db.close();
+        // Si otra pestaña actualiza o el navegador borra los datos del sitio,
+        // la conexión se cierra: se invalida para reabrirla en la próxima
+        // operación en lugar de quedarse con una conexión muerta.
+        db.onversionchange = () => {
+          db.close();
+          onInvalidate();
+        };
+        db.onclose = () => {
+          onInvalidate();
+        };
         finish(db);
       };
 
@@ -101,82 +139,130 @@ const runRequest = <T>(
   db: IDBDatabase,
   mode: IDBTransactionMode,
   execute: (store: IDBObjectStore) => IDBRequest<T>
-): Promise<T | null> =>
-  new Promise((resolve) => {
+): Promise<T> =>
+  new Promise((resolve, reject) => {
     try {
       const transaction = db.transaction(STORE_NAME, mode);
       const request = execute(transaction.objectStore(STORE_NAME));
-      let result: T | null = null;
+      let result!: T;
 
       request.onsuccess = () => {
         result = request.result;
       };
-      request.onerror = () => {
-        result = null;
-      };
       transaction.oncomplete = () => resolve(result);
-      transaction.onerror = () => resolve(null);
-      transaction.onabort = () => resolve(null);
-    } catch {
-      // Transacción no disponible: se trata como fallo de almacenamiento.
-      resolve(null);
+      transaction.onerror = () =>
+        reject(
+          transaction.error ?? new Error("No se pudo completar la transacción.")
+        );
+      transaction.onabort = () =>
+        reject(
+          transaction.error ?? new Error("La transacción fue cancelada.")
+        );
+    } catch (error) {
+      reject(error);
     }
   });
 
 const deleteKeys = (db: IDBDatabase, keys: string[]): Promise<void> =>
-  new Promise((resolve) => {
+  new Promise((resolve, reject) => {
     try {
       const transaction = db.transaction(STORE_NAME, "readwrite");
       const store = transaction.objectStore(STORE_NAME);
       keys.forEach((key) => store.delete(key));
       transaction.oncomplete = () => resolve();
-      transaction.onerror = () => resolve();
-      transaction.onabort = () => resolve();
-    } catch {
-      // Si la transacción falla, la poda es opcional.
-      resolve();
+      transaction.onerror = () =>
+        reject(
+          transaction.error ?? new Error("No se pudo completar la limpieza.")
+        );
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error("La limpieza fue cancelada."));
+    } catch (error) {
+      reject(error);
     }
   });
 
 export const createIndexedDbStore = (): DocumentModelStore => {
   let databasePromise: Promise<IDBDatabase | null> | null = null;
 
+  const invalidate = (): void => {
+    databasePromise = null;
+  };
+
   const getDatabase = (): Promise<IDBDatabase | null> => {
     if (!databasePromise) {
-      databasePromise = openDatabase();
+      const current = openDatabase(invalidate);
+      databasePromise = current;
+      // Un fallo transitorio (por ejemplo, una actualización bloqueada por
+      // otra pestaña) no debe condenar el almacenamiento para el resto de la
+      // página: se reintenta en la siguiente operación.
+      void current.then((db) => {
+        if (!db && databasePromise === current) {
+          databasePromise = null;
+        }
+      });
     }
     return databasePromise;
+  };
+
+  const run = async <T>(
+    operation: (db: IDBDatabase) => Promise<T>
+  ): Promise<T | null> => {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const db = await getDatabase();
+      if (!db) {
+        lastStorageError = "IndexedDB no está disponible en este navegador.";
+        return null;
+      }
+
+      try {
+        return await operation(db);
+      } catch (error) {
+        lastStorageError = describeStorageError(error);
+        invalidate();
+        try {
+          db.close();
+        } catch {
+          // La conexión ya estaba cerrada.
+        }
+        // Si la conexión murió (por ejemplo, al borrar los datos del sitio),
+        // se reintenta una vez con una conexión nueva.
+        if (!isClosedConnectionError(error)) {
+          return null;
+        }
+      }
+    }
+    return null;
   };
 
   return {
     backend: "idb",
 
     async read(key: string): Promise<StoredModelRecord | null> {
-      const db = await getDatabase();
-      if (!db) return null;
-      const value = await runRequest<StoredModelRecord | undefined>(
-        db,
-        "readonly",
-        (store) =>
+      const value = await run((db) =>
+        runRequest<StoredModelRecord | undefined>(db, "readonly", (store) =>
           store.get(key) as IDBRequest<StoredModelRecord | undefined>
+        )
       );
       return isStoredRecord(value) ? value : null;
     },
 
     async write(record: StoredModelRecord): Promise<boolean> {
-      const db = await getDatabase();
-      if (!db) return false;
-      const result = await runRequest<IDBValidKey>(db, "readwrite", (store) =>
-        store.put(record)
-      );
-      return result !== null;
+      const result = await run(async (db) => {
+        await runRequest<IDBValidKey>(db, "readwrite", (store) =>
+          store.put(record)
+        );
+        return true;
+      });
+
+      if (result === true) {
+        lastStorageError = null;
+      }
+      return result === true;
     },
 
     async remove(key: string): Promise<void> {
-      const db = await getDatabase();
-      if (!db) return;
-      await runRequest<undefined>(db, "readwrite", (store) =>
-        store.delete(key)
+      await run((db) =>
+        runRequest<undefined>(db, "readwrite", (store) => store.delete(key))
       );
     },
 
@@ -184,28 +270,29 @@ export const createIndexedDbStore = (): DocumentModelStore => {
       country: DocumentCountry,
       validKey: string
     ): Promise<void> {
-      const db = await getDatabase();
-      if (!db) return;
+      await run(async (db) => {
+        const keys = await runRequest<IDBValidKey[]>(
+          db,
+          "readonly",
+          (store) => store.getAllKeys()
+        );
 
-      const keys = await runRequest<IDBValidKey[]>(db, "readonly", (store) =>
-        store.getAllKeys()
-      );
-      if (!keys) return;
+        const prefix = `${MODEL_KEY_PREFIX}:${country}:`;
+        const stale = keys
+          .filter((key): key is string => typeof key === "string")
+          .filter((key) => key.startsWith(prefix) && key !== validKey);
 
-      const prefix = `${MODEL_KEY_PREFIX}:${country}:`;
-      const stale = keys
-        .filter((key): key is string => typeof key === "string")
-        .filter((key) => key.startsWith(prefix) && key !== validKey);
-
-      if (stale.length > 0) {
-        await deleteKeys(db, stale);
-      }
+        if (stale.length > 0) {
+          await deleteKeys(db, stale);
+        }
+        return undefined;
+      });
     },
 
     async clear(): Promise<void> {
-      const db = await getDatabase();
-      if (!db) return;
-      await runRequest<undefined>(db, "readwrite", (store) => store.clear());
+      await run((db) =>
+        runRequest<undefined>(db, "readwrite", (store) => store.clear())
+      );
     },
   };
 };

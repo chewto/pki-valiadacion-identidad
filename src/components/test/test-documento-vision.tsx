@@ -5,6 +5,7 @@ import { useDocumentVision } from "@nucleo/hooks/use-document-vision";
 import {
   clearStoredDocumentModels,
   estimateStorage,
+  getLastDocumentModelStorageError,
   type StorageEstimateInfo,
 } from "@nucleo/vision/document-model.store";
 import type { GuideSide } from "@nucleo/vision/document-model.config";
@@ -49,7 +50,7 @@ const TestDocumentoVision: React.FC = () => {
     await clearStoredDocumentModels();
     setStorageInfo(await estimateStorage());
     setStorageMessage(
-      "Modelo guardado borrado. La sesión activa sigue usando el modelo en memoria."
+      "Modelo guardado borrado. Recarga la página (F5) para que se descargue y se guarde de nuevo; la sesión activa sigue usando el modelo en memoria."
     );
   };
 
@@ -83,6 +84,16 @@ const TestDocumentoVision: React.FC = () => {
           <p>
             Uso del origen: {formatBytes(storageInfo.usage)} de{" "}
             {formatBytes(storageInfo.quota)}
+          </p>
+        )}
+        <p className="text-xs text-slate-500">
+          El modelo se guarda en IndexedDB (`noa-document-models` → `models`),
+          no en Cache Storage.
+        </p>
+        {getLastDocumentModelStorageError() && (
+          <p className="text-xs text-red-700">
+            Último error de almacenamiento:{" "}
+            {getLastDocumentModelStorageError()}
           </p>
         )}
         {storageMessage && <p>{storageMessage}</p>}

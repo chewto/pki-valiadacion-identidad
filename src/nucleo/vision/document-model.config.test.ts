@@ -28,21 +28,21 @@ describe("document-model.config", () => {
     expect(getModelUrl("COL")).toContain("colombia-v0.1.onnx");
   });
 
-  it("resuelve la variante INT8 para pruebas", () => {
+  it("resuelve la precisión configurada con los archivos publicados", () => {
     expect(getCountryModelFile("COL", "int8")?.fileName).toBe(
-      "colombia-v0.1-int8.onnx"
+      "colombia-v0.1.onnx"
     );
     expect(getCountryModelFile("HND", "int8")?.fileName).toBe(
-      "honduras-v0.1-int8.onnx"
+      "honduras-v0.1.onnx"
     );
-    expect(FALLBACK_MODEL_SHA256["colombia-v0.1-int8.onnx"]).toMatch(
+    expect(FALLBACK_MODEL_SHA256["colombia-v0.1.onnx"]).toMatch(
       /^[a-f0-9]{64}$/
     );
-    expect(FALLBACK_MODEL_BYTES["colombia-v0.1-int8.onnx"]).toBeGreaterThan(0);
-    expect(FALLBACK_MODEL_SHA256["honduras-v0.1-int8.onnx"]).toMatch(
+    expect(FALLBACK_MODEL_BYTES["colombia-v0.1.onnx"]).toBeGreaterThan(0);
+    expect(FALLBACK_MODEL_SHA256["honduras-v0.1.onnx"]).toMatch(
       /^[a-f0-9]{64}$/
     );
-    expect(FALLBACK_MODEL_BYTES["honduras-v0.1-int8.onnx"]).toBeGreaterThan(0);
+    expect(FALLBACK_MODEL_BYTES["honduras-v0.1.onnx"]).toBeGreaterThan(0);
   });
 
   it("mantiene los labels alineados con los ONNX", () => {
