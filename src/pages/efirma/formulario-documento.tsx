@@ -1085,10 +1085,11 @@ export const FormularioDocumento: React.FC<Props> = ({
         <ValidationFeedbackPanel
           id={feedbackId}
           feedback={feedback}
+          onRetry={requestRecapture}
         />
       )}
 
-      {guidePossible && !loading && !success && (
+      {guidePossible && !loading && !success && !feedback && !error && (
         <CapturaDocumentoGuiada
           key={`${ladoDocumento}-${guideSessionKey}`}
           country={countryCode}

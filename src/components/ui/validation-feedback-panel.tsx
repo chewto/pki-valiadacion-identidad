@@ -8,6 +8,8 @@ import {
 interface Props {
   feedback: ValidationFeedback;
   id?: string;
+  /** Vuelve a abrir la captura del documento para intentarlo con otra foto. */
+  onRetry: () => void;
 }
 
 const MRZ_MISMATCH_HEADING =
@@ -56,10 +58,12 @@ const getHeading = (feedback: ValidationFeedback): string => {
 export const ValidationFeedbackPanel: React.FC<Props> = ({
   feedback,
   id,
+  onRetry,
 }) => {
   const generatedId = useId();
   const panelId = id ?? `validation-feedback-${generatedId}`;
   const headingId = `${panelId}-heading`;
+  const retryHelpId = `${panelId}-retry-help`;
 
   if (!feedback.hasIssues) return null;
 
@@ -173,6 +177,24 @@ export const ValidationFeedbackPanel: React.FC<Props> = ({
             </div>
           )}
         </div>
+      </div>
+
+      <div className="mt-2 flex flex-col items-center gap-2 border-t border-black/10 px-2 pb-1 pt-2 text-center sm:flex-row sm:justify-between sm:text-left">
+        <p
+          id={retryHelpId}
+          className="m-0 text-xs leading-relaxed text-slate-700 sm:text-sm"
+        >
+          Si la captura no quedó bien, toma una nueva foto del documento y vuelve
+          a intentarlo.
+        </p>
+        <button
+          type="button"
+          onClick={onRetry}
+          aria-describedby={retryHelpId}
+          className="flex-shrink-0 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 sm:text-sm"
+        >
+          Volver a intentar la captura
+        </button>
       </div>
     </section>
   );

@@ -45,13 +45,17 @@ flujo normal.
    tamaño del video. Esa sesión es un token firmado de vida corta; no se guarda
    en memoria del servidor y funciona con los dos workers de Gunicorn.
 3. Mientras la persona alinea el documento, el cliente envía una imagen JPEG
-   reducida y espera la respuesta antes de enviar la siguiente. El servidor
-   devuelve el objetivo, el contorno, el porcentaje de encaje, la instrucción y
-   un token actualizado con el estado de estabilidad.
+   reducida y espera la respuesta antes de enviar la siguiente. Entre análisis
+   espera al menos 1,5 segundos. En un teléfono táctil en horizontal se pausa
+   sin enviar frames y se reinicia al volver a vertical, para que el modelo no
+   reciba el documento girado. El servidor devuelve el objetivo, el contorno, el
+   porcentaje de encaje, la instrucción y un token actualizado con el estado de
+   estabilidad.
 4. El tamaño y la calidad del frame bajan ante latencia alta, respuestas 413 o
    saturación, y se recuperan poco a poco. La vista previa local nunca se
-   reduce por la red. Si el enlace es lento, la interfaz lo indica y sigue
-   esperando una confirmación nueva; no se captura con una instrucción vieja.
+   reduce por la red. Si el enlace es lento, la interfaz lo indica, espera más
+   antes del siguiente análisis y sigue esperando una confirmación nueva; no se
+   captura con una instrucción vieja.
 5. Cuando el servidor autoriza la captura, el cliente toma una única foto a
    resolución completa. Esa misma imagen se envía a
    `POST /python/document/guide/sessions/<id>/capture` y, si el servidor la

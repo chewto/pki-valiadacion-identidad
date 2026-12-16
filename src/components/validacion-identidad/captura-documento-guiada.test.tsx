@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     error: null as string | null,
     inferenceMs: null as number | null,
     videoRef: { current: null as HTMLVideoElement | null },
+    orientationBlocked: false as boolean,
     captureNow: vi.fn(),
     retry: vi.fn(),
   },
@@ -94,6 +95,7 @@ describe("CapturaDocumentoGuiada", () => {
     mocks.guide.checklist = [];
     mocks.guide.provider = null;
     mocks.guide.inferenceMs = null;
+    mocks.guide.orientationBlocked = false;
     mocks.guide.retry.mockReset();
   });
 
@@ -188,9 +190,9 @@ describe("CapturaDocumentoGuiada", () => {
 
   it("con detectionOnly deja solo la cámara, la guía y los estados", () => {
     runGuideMocks();
-    const { container } = renderGuide({ detectionOnly: true });
+    renderGuide({ detectionOnly: true });
 
-    expect(container.querySelector("video")).toBeTruthy();
+    expect(document.querySelector(".document-guide-shell video")).toBeTruthy();
     expect(screen.getByText("Documento listo")).toBeTruthy();
     expect(screen.getByText("Mantén el documento quieto")).toBeTruthy();
 
@@ -214,21 +216,25 @@ describe("CapturaDocumentoGuiada", () => {
     ).toBeTruthy();
   });
 
-  it("ilumina el recuadro en verde y muestra el tamaño ideal", () => {
+  it("muestra solo el marco principal, sin recuadros de detección ni indicador de tamaño", () => {
     runGuideMocks();
-    const { container } = renderGuide({ detectionOnly: true });
+    renderGuide({ detectionOnly: true });
 
-    const target = container.querySelector(".document-guide-target");
+    const target = document.querySelector(".document-guide-target");
     expect(target).toBeTruthy();
-    expect(target?.classList.contains("is-aligned")).toBe(true);
-    expect(screen.getByText("Tamaño ideal")).toBeTruthy();
+    expect(target?.classList.contains("is-valid")).toBe(true);
+    expect(document.querySelector(".document-guide-box")).toBeNull();
+    expect(document.querySelector(".document-guide-fit")).toBeNull();
+    expect(screen.queryByText("Tamaño ideal")).toBeNull();
   });
 
-  it("indica acercar con el porcentaje que ocupa el documento", () => {
+  it("mantiene la instrucción arriba aunque el documento esté lejos y no muestra porcentajes", () => {
     runGuideMocks();
     mocks.guide.guide = {
       ...(mocks.guide.guide as Record<string, unknown>),
       code: "too_far",
+      message: "Acerca el documento.",
+      hint: "Acércalo hasta que ocupe el recuadro.",
       canCapture: false,
       fit: {
         ...alignedFit(),
@@ -238,37 +244,25 @@ describe("CapturaDocumentoGuiada", () => {
         closeness: 0.38,
       },
     };
-    const { container } = renderGuide({ detectionOnly: true });
-
-    const target = container.querySelector(".document-guide-target");
-    expect(target?.classList.contains("is-aligned")).toBe(false);
-    expect(target?.classList.contains("is-near")).toBe(false);
-    expect(screen.getByText("Acerca · 45%")).toBeTruthy();
-  });
-
-  it("no muestra el indicador de tamaño sin documento", () => {
-    mocks.vision.phase = "ready";
-    mocks.guide.phase = "running";
-    mocks.guide.guide = {
-      code: "no_document",
-      message: "Coloca el documento dentro del marco.",
-      hint: "Muestra el documento completo.",
-      canCapture: false,
-      missing: [],
-      detectedLabels: [],
-      fit: {
-        ...alignedFit(),
-        state: "unknown",
-        scaleRatio: 0,
-        scalePercent: 0,
-        closeness: 0,
-      },
-      containerBoxes: [],
-    };
     renderGuide({ detectionOnly: true });
 
+    const top = document.querySelector(".document-guide-top");
+    expect(top?.textContent).toContain("Acerca el documento.");
     expect(screen.queryByText(/Acerca ·/)).toBeNull();
-    expect(screen.queryByText(/Aleja ·/)).toBeNull();
-    expect(screen.queryByText("Tamaño ideal")).toBeNull();
+    expect(
+      document
+        .querySelector(".document-guide-target")
+        ?.classList.contains("is-valid")
+    ).toBe(false);
+  });
+
+  it("avisa cuando el teléfono está en horizontal y retira el marco", () => {
+    runGuideMocks();
+    mocks.guide.orientationBlocked = true;
+    renderGuide({ detectionOnly: true });
+
+    const top = document.querySelector(".document-guide-top");
+    expect(top?.textContent).toContain("Coloca el teléfono en vertical.");
+    expect(document.querySelector(".document-guide-target")).toBeNull();
   });
 });

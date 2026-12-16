@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isDocumentGuideEnabled } from "../vision/document-model.config";
+import {
+  GUIDE_FRAME_INTERVAL_MS,
+  guideFrameDelay,
+  guideRetryDelay,
+} from "../vision/document-guide-pacing";
 import { useDocumentCamera } from "./use-document-camera";
+import { useGuiaOrientacion } from "./use-guia-orientacion";
 import {
   DocumentGuideError,
   createDocumentGuideSession,
@@ -41,7 +47,6 @@ interface GuideSettings {
 
 const INITIAL_LONG_EDGE = 640;
 const INITIAL_QUALITY = 0.65;
-const INITIAL_INTERVAL_MS = 900;
 const MAX_FRAME_TIMEOUT_MS = 12_000;
 const MAX_CAPTURE_TIMEOUT_MS = 60_000;
 const MAX_CONSECUTIVE_FRAME_FAILURES = 4;
@@ -142,6 +147,7 @@ export const useServerDocumentGuide = ({
   onUnavailable,
 }: UseServerDocumentGuideOptions) => {
   const camera = useDocumentCamera();
+  const orientationBlocked = useGuiaOrientacion();
   const {
     start: startCamera,
     stop: stopCamera,
@@ -174,6 +180,13 @@ export const useServerDocumentGuide = ({
       return;
     }
 
+    // En horizontal no se envía nada al modelo. Al volver a vertical el
+    // efecto se reinicia con una sesión nueva y las dimensiones actuales.
+    if (orientationBlocked) {
+      setPhase("idle");
+      return;
+    }
+
     let cancelled = false;
     let timerId: number | null = null;
     let controller: AbortController | null = null;
@@ -187,7 +200,7 @@ export const useServerDocumentGuide = ({
     let settings: GuideSettings = {
       longEdge: INITIAL_LONG_EDGE,
       quality: INITIAL_QUALITY,
-      intervalMs: INITIAL_INTERVAL_MS,
+      intervalMs: GUIDE_FRAME_INTERVAL_MS,
     };
 
     const clearTimer = () => {
@@ -272,10 +285,13 @@ export const useServerDocumentGuide = ({
       setNetworkStatus("online");
 
       const payload = await capturePayload(1600, 0.85);
+      // La orientación pudo cambiar mientras se preparaba la foto: el efecto
+      // ya canceló la guía y no se debe enviar esta captura.
+      if (cancelled) return;
       if (!payload) {
         capturing = false;
         setPhase("running");
-        scheduleNext(0);
+        scheduleNext(GUIDE_FRAME_INTERVAL_MS);
         return;
       }
 
@@ -319,7 +335,7 @@ export const useServerDocumentGuide = ({
 
         capturing = false;
         setPhase("running");
-        scheduleNext(session.capture.cooldownMs);
+        scheduleNext(guideRetryDelay(session.capture.cooldownMs));
       } catch (captureError) {
         if (cancelled) return;
         const guideError =
@@ -379,18 +395,16 @@ export const useServerDocumentGuide = ({
         setGuide(result);
 
         const roundTrip = performance.now() - startedAt;
+        settings.intervalMs = guideFrameDelay(roundTrip);
         if (roundTrip > 1500) {
           lowerSettings();
-          settings.intervalMs = 0;
           setNetworkStatus("slow");
         } else if (roundTrip > 700) {
           setNetworkStatus("slow");
-          settings.intervalMs = 250;
           fastResponses = 0;
         } else {
           fastResponses += 1;
           if (fastResponses >= 3) raiseSettings();
-          settings.intervalMs = INITIAL_INTERVAL_MS;
         }
 
         if (result.canCapture) {
@@ -419,14 +433,14 @@ export const useServerDocumentGuide = ({
             return;
           }
           setNetworkStatus("slow");
-          scheduleNext(400);
+          scheduleNext(guideRetryDelay(400));
           return;
         }
 
         if (guideError.status === 413) {
           lowerSettings();
           setNetworkStatus("slow");
-          scheduleNext(200);
+          scheduleNext(guideRetryDelay(200));
           return;
         }
 
@@ -448,9 +462,10 @@ export const useServerDocumentGuide = ({
         setNetworkStatus(
           guideError.code === "guide_model_busy" ? "slow" : "offline"
         );
-        const waitMs =
+        const waitMs = guideRetryDelay(
           guideError.retryAfterMs ??
-          Math.min(3000, 500 * 2 ** (consecutiveFrameFailures - 1));
+            Math.min(3000, 500 * 2 ** (consecutiveFrameFailures - 1))
+        );
         scheduleNext(waitMs);
       }
     };
@@ -543,6 +558,7 @@ export const useServerDocumentGuide = ({
     tipoDocumento,
     lado,
     restartKey,
+    orientationBlocked,
     startCamera,
     stopCamera,
     capturePreview,
@@ -557,6 +573,7 @@ export const useServerDocumentGuide = ({
     networkStatus,
     error,
     videoRef,
+    orientationBlocked,
     cameraStatus,
     cameraError,
     retry,

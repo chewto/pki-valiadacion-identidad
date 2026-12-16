@@ -44,6 +44,7 @@ const hookState = (): ReturnType<typeof useServerDocumentGuide> => ({
   networkStatus: "online" as const,
   error: null,
   videoRef: { current: null },
+  orientationBlocked: false,
   cameraStatus: "ready" as const,
   cameraError: null,
   retry: vi.fn(),
@@ -65,15 +66,64 @@ describe("CapturaDocumentoGuiadaServidor", () => {
     vi.mocked(useServerDocumentGuide).mockReturnValue(hookState());
   });
 
-  it("dibuja el objetivo del servidor y muestra la instrucción sin UI de descarga", () => {
-    const { container } = renderServerGuide();
+  it("muestra solo la guía principal y la instrucción arriba", () => {
+    renderServerGuide();
 
-    expect(screen.getByText("Perfecto, no muevas.")).toBeTruthy();
-    expect(screen.getByText("Tamaño ideal")).toBeTruthy();
-    expect(container.querySelector(".document-guide-target")).toBeTruthy();
-    expect(container.querySelector(".document-guide-box")).toBeTruthy();
+    const top = document.querySelector(".document-guide-top");
+    expect(top?.textContent).toContain("Perfecto, no muevas.");
+    expect(
+      document
+        .querySelector(".document-guide-target")
+        ?.classList.contains("is-valid")
+    ).toBe(true);
+    expect(document.querySelector(".document-guide-box")).toBeNull();
+    expect(document.querySelector(".document-guide-fit")).toBeNull();
+    expect(document.querySelector(".document-guide-badge")).toBeNull();
+    expect(screen.queryByText("Tamaño ideal")).toBeNull();
     expect(screen.queryByText(/Descargando el modelo/i)).toBeNull();
     expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("bloquea el desplazamiento mientras la guía está abierta y lo restaura al cerrarla", () => {
+    const { unmount } = renderServerGuide();
+
+    expect(document.documentElement.style.overflow).toBe("hidden");
+    expect(document.body.style.overflow).toBe("hidden");
+
+    unmount();
+
+    expect(document.documentElement.style.overflow).toBe("");
+    expect(document.body.style.overflow).toBe("");
+  });
+
+  it("mantiene el marco verde mientras se valida la captura", () => {
+    vi.mocked(useServerDocumentGuide).mockReturnValue({
+      ...hookState(),
+      phase: "capturing",
+    });
+
+    renderServerGuide();
+
+    const target = document.querySelector(".document-guide-target");
+    expect(target).toBeTruthy();
+    expect(target?.classList.contains("is-valid")).toBe(true);
+    expect(
+      document.querySelector(".document-guide-top")?.textContent
+    ).toContain("Validando la captura...");
+  });
+
+  it("avisa en la parte superior cuando la orientación pausa la guía", () => {
+    vi.mocked(useServerDocumentGuide).mockReturnValue({
+      ...hookState(),
+      phase: "idle",
+      orientationBlocked: true,
+    });
+
+    renderServerGuide();
+
+    const top = document.querySelector(".document-guide-top");
+    expect(top?.textContent).toContain("Coloca el teléfono en vertical.");
+    expect(document.querySelector(".document-guide-target")).toBeNull();
   });
 
   it("muestra el estado de red sin reemplazar la instrucción del documento", () => {
@@ -98,7 +148,12 @@ describe("CapturaDocumentoGuiadaServidor", () => {
     renderServerGuide();
 
     expect(screen.getByText("Acerca el documento.")).toBeTruthy();
-    expect(screen.getByText("Conexión lenta")).toBeTruthy();
-    expect(screen.getByText("Acerca · 50%")).toBeTruthy();
+    expect(screen.getByText(/Conexión lenta/)).toBeTruthy();
+    expect(screen.queryByText("Acerca · 50%")).toBeNull();
+    expect(
+      document
+        .querySelector(".document-guide-target")
+        ?.classList.contains("is-valid")
+    ).toBe(false);
   });
 });

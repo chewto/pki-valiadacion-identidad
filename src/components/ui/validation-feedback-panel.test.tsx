@@ -1,14 +1,17 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { DocumentValidationResponse } from "../../nucleo/interfaces/validacion-identidad/informacion-identidad.interface";
 import { normalizeValidationFeedback } from "../../nucleo/services/validation-feedback.service";
 import { ValidationFeedbackPanel } from "./validation-feedback-panel";
+
+const onRetry = vi.fn();
 
 const renderFromResponse = (response: DocumentValidationResponse) =>
   render(
     <ValidationFeedbackPanel
       id="document-validation-feedback"
       feedback={normalizeValidationFeedback(response)}
+      onRetry={onRetry}
     />
   );
 
@@ -33,10 +36,29 @@ describe("ValidationFeedbackPanel", () => {
       screen.getByText("Algunos datos no coinciden con el documento.")
     ).toBeTruthy();
     expect(screen.getByText("Nombre(s):")).toBeTruthy();
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(
+      screen.getByRole("button", { name: "Volver a intentar la captura" })
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/toma una nueva foto del documento y vuelve a intentarlo/i)
+    ).toBeTruthy();
   });
 
-  it("bloquea el mismatch MRZ y pide recapturar, sin botones", () => {
+  it("vuelve a abrir la captura cuando se pulsa el botón de reintento", () => {
+    onRetry.mockClear();
+    renderFromResponse({
+      validSide: false,
+      messages: ["No se pudo leer el documento."],
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Volver a intentar la captura" })
+    );
+
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("bloquea el mismatch MRZ, pide recapturar y ofrece el botón", () => {
     renderFromResponse({
       validSide: true,
       hasMismatch: true,
@@ -57,7 +79,9 @@ describe("ValidationFeedbackPanel", () => {
     ).toBeTruthy();
     expect(screen.getByText("Apellido(s):")).toBeTruthy();
     expect(screen.queryByText(/Puedes continuar/i)).toBeNull();
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(
+      screen.getByRole("button", { name: "Volver a intentar la captura" })
+    ).toBeTruthy();
   });
 
   it("trata el OCR ilegible como problema de captura", () => {

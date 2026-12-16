@@ -11,6 +11,7 @@ import {
   retryDocumentVision,
 } from "../vision/document-vision.service";
 import { useDocumentCamera } from "./use-document-camera";
+import { useGuiaOrientacion } from "./use-guia-orientacion";
 import type { DocumentDetection } from "../vision/document-postprocess";
 
 export type DocumentGuidePhase =
@@ -35,6 +36,7 @@ export const useDocumentGuide = ({
   onCapture,
 }: UseDocumentGuideOptions) => {
   const camera = useDocumentCamera();
+  const orientationBlocked = useGuiaOrientacion();
   const { start: startCamera, stop: stopCamera, capture, videoRef } = camera;
 
   const [phase, setPhase] = useState<DocumentGuidePhase>("idle");
@@ -47,6 +49,8 @@ export const useDocumentGuide = ({
   const [restartKey, setRestartKey] = useState(0);
 
   const loopRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const orientationBlockedRef = useRef(orientationBlocked);
+  orientationBlockedRef.current = orientationBlocked;
   const stableSinceRef = useRef<number | null>(null);
   const capturingRef = useRef(false);
   const inferenceInFlightRef = useRef(false);
@@ -66,7 +70,7 @@ export const useDocumentGuide = ({
   }, []);
 
   const captureNow = useCallback(() => {
-    if (capturingRef.current) return;
+    if (capturingRef.current || orientationBlockedRef.current) return;
     const dataUrl = capture();
     if (!dataUrl) return;
     capturingRef.current = true;
@@ -97,6 +101,13 @@ export const useDocumentGuide = ({
 
   useEffect(() => {
     if (!isDocumentGuideEnabled()) {
+      setPhase("idle");
+      return;
+    }
+
+    // Mientras el teléfono esté en horizontal no se analizan frames. El
+    // efecto se reinicia al volver a vertical con la cámara actual.
+    if (orientationBlocked) {
       setPhase("idle");
       return;
     }
@@ -209,7 +220,7 @@ export const useDocumentGuide = ({
           });
           setGuide(nextGuide);
 
-          if (nextGuide.canCapture) {
+          if (nextGuide.canCapture && !orientationBlockedRef.current) {
             if (stableSinceRef.current === null) {
               stableSinceRef.current = Date.now();
             } else if (
@@ -257,6 +268,7 @@ export const useDocumentGuide = ({
     lado,
     profile,
     restartKey,
+    orientationBlocked,
     startCamera,
     stopCamera,
     stopLoop,
@@ -273,6 +285,7 @@ export const useDocumentGuide = ({
     error,
     inferenceMs,
     videoRef,
+    orientationBlocked,
     cameraStatus: camera.status,
     cameraError: camera.error,
     captureNow,

@@ -24,6 +24,18 @@ vi.mock("../vision/document-guide.server", () => ({
   submitDocumentGuideCapture: vi.fn(),
 }));
 
+const orientation = vi.hoisted(() => ({ blocked: false }));
+
+vi.mock("./use-guia-orientacion", async () => {
+  const actual = await vi.importActual<
+    typeof import("./use-guia-orientacion")
+  >("./use-guia-orientacion");
+  return {
+    ...actual,
+    useGuiaOrientacion: () => orientation.blocked,
+  };
+});
+
 const video = { videoWidth: 1280, videoHeight: 720 };
 const camera = {
   videoRef: { current: video },
@@ -86,6 +98,7 @@ describe("useServerDocumentGuide", () => {
   beforeEach(() => {
     window.history.pushState({}, "", "/?guia=1");
     vi.clearAllMocks();
+    orientation.blocked = false;
     vi.mocked(useDocumentCamera).mockReturnValue(camera as never);
     camera.start.mockResolvedValue(true);
     camera.capturePreview.mockResolvedValue(new Blob(["frame"], { type: "image/jpeg" }));
@@ -154,14 +167,77 @@ describe("useServerDocumentGuide", () => {
 
     const { result } = renderGuide(onCapture);
 
-    await waitFor(() =>
-      expect(vi.mocked(requestDocumentGuideFrame)).toHaveBeenCalledTimes(2)
+    // El rechazo respeta el mínimo de 1,5 s antes de pedir otro frame.
+    await waitFor(
+      () =>
+        expect(vi.mocked(requestDocumentGuideFrame)).toHaveBeenCalledTimes(2),
+      { timeout: 2500 }
     );
 
     expect(onCapture).not.toHaveBeenCalled();
     expect(camera.stop).not.toHaveBeenCalled();
     expect(result.current.phase).toBe("running");
     expect(result.current.guide?.code).toBe("too_far");
+  });
+
+  it("en horizontal no abre cámara ni consulta el servidor y reinicia al volver a vertical", async () => {
+    orientation.blocked = true;
+    vi.mocked(requestDocumentGuideFrame).mockResolvedValue({
+      ...readyFrame,
+      code: "no_document",
+      canCapture: false,
+      guideToken: "token-sin-documento",
+    });
+
+    const { rerender } = renderGuide();
+    await act(async () => {});
+
+    expect(camera.start).not.toHaveBeenCalled();
+    expect(createDocumentGuideSession).not.toHaveBeenCalled();
+    expect(requestDocumentGuideFrame).not.toHaveBeenCalled();
+
+    orientation.blocked = false;
+    rerender();
+
+    await waitFor(() =>
+      expect(createDocumentGuideSession).toHaveBeenCalledTimes(1)
+    );
+    await waitFor(() =>
+      expect(requestDocumentGuideFrame).toHaveBeenCalledTimes(1)
+    );
+    expect(camera.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("una rotación mientras se prepara la foto evita enviar la captura", async () => {
+    let resolveCapture!: (value: {
+      blob: Blob;
+      dataUrl: string;
+      width: number;
+      height: number;
+    }) => void;
+    camera.capturePayload.mockReturnValue(
+      new Promise((resolve) => {
+        resolveCapture = resolve;
+      })
+    );
+
+    const { rerender } = renderGuide();
+    await waitFor(() => expect(camera.capturePayload).toHaveBeenCalled());
+
+    orientation.blocked = true;
+    rerender();
+
+    await act(async () => {
+      resolveCapture({
+        blob: captureBlob,
+        dataUrl: "data:image/jpeg;base64,AAAA",
+        width: 1280,
+        height: 720,
+      });
+    });
+
+    expect(submitDocumentGuideCapture).not.toHaveBeenCalled();
+    expect(camera.stop).toHaveBeenCalled();
   });
 
   it("cancelar/desmontar no permite que una respuesta tardía continúe la captura", async () => {

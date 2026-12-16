@@ -192,6 +192,9 @@ const canvasContext = {
 } as unknown as CanvasRenderingContext2D;
 
 beforeEach(() => {
+  // Las pruebas de carga de archivo ejercitan el flujo sin guía; las pruebas
+  // de la guía lo habilitan explícitamente con ?guia=1.
+  window.history.pushState({}, "", "/?guia=0");
   axiosPost.mockReset();
   apiPost.mockReset();
   axiosPost.mockResolvedValue({ data: {} });
@@ -574,6 +577,46 @@ describe("FormularioDocumento - guía obligatoria", () => {
     expect(screen.queryByText("Datos leídos del documento")).toBeNull();
     expect(container.querySelector('img[alt="anverso"]')).toBeNull();
     expect(screen.queryByText(/Subir foto del frontal/i)).toBeNull();
+  });
+
+  it("oculta la cámara ante un aviso de validación y ofrece reintentar la captura", async () => {
+    apiPost.mockImplementation((url: string) => {
+      if (url.includes("/document/front")) {
+        return Promise.resolve({
+          data: {
+            ...guidedValidationResponse,
+            validSide: false,
+            hasMismatch: true,
+            mismatches: [
+              {
+                field: "name",
+                source: "ocr",
+                message: "Su nombre no coincide con los datos del documento.",
+              },
+            ],
+          },
+        });
+      }
+      return Promise.reject(new Error(`URL inesperada: ${url}`));
+    });
+
+    renderFormulario();
+    fireEvent.click(screen.getByRole("button", { name: "captura-test" }));
+
+    const retryButton = await screen.findByRole("button", {
+      name: "Volver a intentar la captura",
+    });
+    expect(
+      screen.getByText(/toma una nueva foto del documento y vuelve a intentarlo/i)
+    ).toBeTruthy();
+    expect(screen.queryByTestId("captura-guiada")).toBeNull();
+
+    fireEvent.click(retryButton);
+
+    expect(await screen.findByTestId("captura-guiada")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Volver a intentar la captura" })
+    ).toBeNull();
   });
 
   it("continúa automáticamente tras la captura aunque falten datos", async () => {
